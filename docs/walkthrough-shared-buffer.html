@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deep dive: traditional_shared_buffer.c — OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --bg-panel: #161a20;
+    --bg-code: #10131a;
+    --border: #262c36;
+    --text: #dbe1e8;
+    --text-dim: #8891a0;
+    --accent: #5aa9ff;
+    --good: #52c793;
+    --warn: #e0a83e;
+    --bad: #e0616b;
+    --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--bg-code); padding: 0.1em 0.4em; border-radius: 4px; font-size: 0.9em; border: 1px solid var(--border); }
+  pre { background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+  pre code { background: none; border: none; padding: 0; font-size: inherit; }
+
+  main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 6rem; }
+  .breadcrumb { font-size: 13px; color: var(--text-dim); margin-bottom: 1.5rem; }
+  header.hero { padding-bottom: 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 26px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+
+  h2 { font-size: 21px; margin: 2.8rem 0 0.8rem; }
+  h3 { font-size: 16px; margin: 1.8rem 0 0.6rem; }
+  p { font-size: 14.5px; }
+
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+  .callout.warn { border-left-color: var(--warn); background: rgba(224,168,62,0.07); }
+  .callout.warn .label { color: var(--warn); }
+
+  .fnref { font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel); border: 1px solid var(--border); padding: 1px 8px; border-radius: 6px; color: var(--accent); white-space: nowrap; }
+
+  table.fn { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 13.5px; }
+  table.fn th, table.fn td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.fn th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+
+  svg text { font-family: var(--sans); }
+  .diagram-wrap { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1.5rem 0; }
+
+  .stepper { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1.2rem 1.4rem; margin: 1.5rem 0; }
+  .stepper .controls { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; }
+  .stepper button { background: var(--bg-code); border: 1px solid var(--border); color: var(--text); padding: 6px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .stepper button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .stepper button:disabled { opacity: 0.35; cursor: default; }
+  .stepper .steplabel { font-size: 12.5px; color: var(--text-dim); }
+  .stepper .progress { height: 4px; background: var(--bg-code); border-radius: 2px; overflow: hidden; margin-bottom: 1rem; }
+  .stepper .progress-bar { height: 100%; background: var(--accent); width: 0%; transition: width .2s; }
+  .stepper .badge { display: inline-block; font-size: 11.5px; padding: 3px 10px; border-radius: 20px; margin-bottom: 0.6rem; font-weight: 600; }
+  .stepper .actiontext { font-size: 13.5px; line-height: 1.6; margin: 0 0 1.1rem; min-height: 62px; color: var(--text); }
+  .stepper .counters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 1.1rem; }
+  .stepper .counter { background: var(--bg-code); border: 1px solid var(--border); border-radius: 6px; padding: 0.7rem 0.9rem; }
+  .stepper .counter .clabel { font-size: 11px; color: var(--text-dim); }
+  .stepper .counter .cval { font-size: 20px; font-weight: 600; }
+  .stepper .idxline { font-size: 11.5px; color: var(--text-dim); margin-bottom: 8px; }
+  .stepper .slots { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; }
+  .stepper .slot { border: 1px solid var(--border); border-radius: 6px; padding: 0.6rem 0.4rem; text-align: center; background: var(--bg-code); }
+  .stepper .slot .sidx { font-size: 10.5px; color: var(--text-dim); }
+  .stepper .slot .sval { font-size: 16px; font-weight: 600; margin-top: 2px; }
+  .stepper .slot .smark { font-size: 9.5px; color: var(--text-dim); margin-top: 4px; }
+
+  ul.soundbites li { margin-bottom: 0.6rem; font-size: 14px; }
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="breadcrumb"><a href="index.html">&larr; back to OS / IPC Interview Prep</a></div>
+
+  <header class="hero">
+    <h1>Deep dive: traditional_shared_buffer.c</h1>
+    <p>Line-by-line walkthrough, C-level design patterns, data/call flow diagrams, and a worked
+      numeric trace of the shared-memory audio ring buffer from
+      <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c" target="_blank" rel="noopener">01_ipc_audio_microkernel/traditional_shared_buffer.c</a>.</p>
+    <p>Written up for interview prep — read this before a systems/OS interview to refresh the
+      exact mechanics of a semaphore-synchronized SPSC ring buffer.</p>
+  </header>
+
+  <h2>1. High-level overview (ELI5)</h2>
+  <p>Picture two workers on opposite ends of a conveyor belt with 64 trays. One worker
+  (<strong>producer</strong>) puts audio samples onto trays; the other (<strong>consumer</strong>)
+  picks them up and "plays" them. They never touch each other's territory — the producer only ever
+  moves the "next tray to fill" pointer (<code>head</code>), the consumer only moves the "next tray
+  to grab" pointer (<code>tail</code>). Instead of shouting across the room, they use two counters
+  on the wall (semaphores): one says how many trays are full, the other says how many are empty.
+  Nobody needs a lock because it's always exactly one worker on each end.</p>
+  <p>The two workers are literally two OS processes (<code>fork()</code>), and the conveyor belt is
+  a chunk of memory both processes can see at the same physical address — that's
+  <code>shm_open</code> + <code>mmap</code>.</p>
+
+  <h2>2. Structure walkthrough</h2>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L35-L41" target="_blank" rel="noopener">L35-41</a></td>
+        <td>Constants: ring size (64 slots), chunk size (256 floats), total chunks to stream (200,000), and the named-object identifiers the shared memory and semaphores are known by.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L43-L52" target="_blank" rel="noopener">L43-52</a></td>
+        <td><code>audio_chunk_t</code> (one tray: 256 floats + a sequence number) and <code>ring_buffer_t</code> (the whole belt: 64 trays plus <code>head</code>/<code>tail</code>). The entire struct — not a pointer to it — is what lives in shared memory.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L54-L58" target="_blank" rel="noopener">L54-58</a></td>
+        <td><code>now_ms()</code> — stopwatch helper, nothing OS-specific.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L60-L70" target="_blank" rel="noopener">L60-70</a></td>
+        <td><code>producer()</code> — for each of 200,000 chunks: wait for a free tray, fill it, advance <code>head</code>, announce "one more tray is full."</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L72-L86" target="_blank" rel="noopener">L72-86</a></td>
+        <td><code>consumer()</code> — mirror image: wait for a full tray, read it, advance <code>tail</code>, announce "one more tray is free." Times the run and prints throughput.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L88-L115" target="_blank" rel="noopener">L88-115</a></td>
+        <td><code>main()</code> — the only function touching OS-level setup: create/size/map the shared memory, create the two semaphores, <code>fork()</code>, route child into <code>producer()</code> and parent into <code>consumer()</code>, clean up.</td></tr>
+  </table>
+
+  <h2>3. Architecture — where the data lives</h2>
+  <div class="diagram-wrap">
+    <svg width="100%" viewBox="0 0 680 190" role="img">
+      <title>Architecture of traditional_shared_buffer.c</title>
+      <desc>Producer process and Consumer process on either side of a shared memory segment holding the ring buffer.</desc>
+      <defs>
+        <marker id="arrow1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+      <rect x="50" y="90" width="130" height="56" rx="8" fill="rgba(82,199,147,0.12)" stroke="var(--good)" stroke-width="1"/>
+      <text x="115" y="108" text-anchor="middle" dominant-baseline="central" fill="var(--good)" font-size="14" font-weight="600">Producer</text>
+      <text x="115" y="126" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">child process</text>
+
+      <rect x="200" y="90" width="280" height="56" rx="8" fill="rgba(255,255,255,0.03)" stroke="var(--border)" stroke-width="1"/>
+      <text x="340" y="108" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="14" font-weight="600">Shared memory (mmap)</text>
+      <text x="340" y="126" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">ring_buffer_t: 64 slots, head, tail</text>
+
+      <rect x="500" y="90" width="130" height="56" rx="8" fill="rgba(224,97,107,0.12)" stroke="var(--bad)" stroke-width="1"/>
+      <text x="565" y="108" text-anchor="middle" dominant-baseline="central" fill="var(--bad)" font-size="14" font-weight="600">Consumer</text>
+      <text x="565" y="126" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">parent process</text>
+
+      <line x1="180" y1="118" x2="198" y2="118" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrow1)"/>
+      <line x1="482" y1="118" x2="498" y2="118" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrow1)"/>
+    </svg>
+  </div>
+
+  <h2>4. C-level design patterns — the "why"</h2>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p><code>typedef struct { ... } name_t;</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L43" target="_blank" rel="noopener">L43</a>, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L48" target="_blank" rel="noopener">L48</a>) — standard C idiom so you can write <code>ring_buffer_t *rb</code> instead of <code>struct ring_buffer *rb</code> everywhere. Ergonomics, not magic.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p><code>#define</code> constants instead of magic numbers (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L35-L37" target="_blank" rel="noopener">L35-37</a>) — <code>RING_SLOTS</code> appears in the struct definition, the modulo math, and the semaphore's initial count. One <code>#define</code> keeps them locked together. It's also a power of 2 — if you later swap the modulo for a bitmask (<code>head &amp; (RING_SLOTS-1)</code>) for speed, that only works when the size is a power of 2. Worth mentioning if asked "how would you make this faster."</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>volatile uint64_t head/tail</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L50-L51" target="_blank" rel="noopener">L50-51</a>) — this is the one an interviewer will poke at. <code>volatile</code> stops the <em>compiler</em> from caching the value in a register; it does <strong>not</strong> stop hardware reordering and is not a substitute for a memory barrier or atomic op. The real cross-process visibility guarantee comes from <code>sem_wait</code>/<code>sem_post</code> themselves, which are full synchronization points under the hood. <code>volatile</code> here documents intent more than it's load-bearing. If asked "is <code>volatile</code> enough for thread safety" — the answer is no.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>volatile float sink</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L74" target="_blank" rel="noopener">L74</a>) — a completely different use of <code>volatile</code>. Without it, an optimizer could notice the accumulated value is never used and delete the whole read of <code>c-&gt;samples[0]</code>, silently turning the benchmark into a loop that touches no memory. Marking it volatile forces the read to actually happen every iteration — a real trick for writing honest microbenchmarks.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p>Modulo indexing, <code>rb-&gt;head % RING_SLOTS</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L63" target="_blank" rel="noopener">L63</a>, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L77" target="_blank" rel="noopener">L77</a>) — <code>head</code>/<code>tail</code> are monotonically increasing counters, never wrapped themselves; only the slot lookup wraps. This sidesteps the classic ring-buffer ambiguity where wrapping the indices directly makes <code>head==tail</code> mean both "empty" and "full."</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p>Unlink-before-create idiom (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L89" target="_blank" rel="noopener">L89</a>) — <code>shm_unlink</code>/<code>sem_unlink</code> are called and their results ignored before anything is created. Shared memory/semaphores are kernel-persistent, so a crashed previous run would leave stale objects behind; unlinking first makes the program idempotent against its own prior crash. Paired with <code>O_EXCL</code> on creation (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L91" target="_blank" rel="noopener">L91</a>, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L98-L99" target="_blank" rel="noopener">L98-99</a>), any leftover stale state turns into a loud, immediate failure instead of silent reuse.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p>Passing <code>rb</code>, <code>empty</code>, <code>full</code> as parameters, not globals (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L60" target="_blank" rel="noopener">L60</a>, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L72" target="_blank" rel="noopener">L72</a>) — keeps every dependency of <code>producer()</code>/<code>consumer()</code> visible at the call site instead of requiring a grep for file-scope globals.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p>Uniform error-check pattern, <code>if (x &lt; 0) { perror("x"); return 1; }</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L92-L95" target="_blank" rel="noopener">L92-95</a>) — the standard POSIX convention: check the failure sentinel, print the human-readable <code>errno</code> string, bail. There are no exceptions in C, so this repetition <em>is</em> the error-handling story.</p>
+  </div>
+
+  <div class="callout warn">
+    <div class="label">Design decision</div>
+    <p>No mutex — the SPSC invariant is enforced by architecture, not a lock (header comment, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/traditional_shared_buffer.c#L19-L23" target="_blank" rel="noopener">L19-23</a>). Because exactly one process writes <code>head</code> and exactly one reads <code>tail</code>, there's no data race on the indices even without a lock — but only because the program is architecturally single-producer/single-consumer. Add a second producer and you need a mutex around the index update (see <code>02_semaphores/producer_consumer_sem.c</code> in this repo for that case).</p>
+  </div>
+
+  <h2>5. Data flow &amp; call flow — the semaphore handshake</h2>
+  <p>The steady-state loop is a closed circuit of four events, not a one-shot transfer:</p>
+  <ol>
+    <li>Producer fills a slot, advances <code>head</code>, calls <code>sem_post(full)</code> — a kernel call that atomically increments the <code>full</code> counter and wakes anyone blocked on it.</li>
+    <li>Consumer, blocked in <code>sem_wait(full)</code>, wakes up, decrements the same counter, reads the slot, advances <code>tail</code>.</li>
+    <li>Consumer calls <code>sem_post(empty)</code> — same mechanism, the other direction.</li>
+    <li>Producer, blocked in <code>sem_wait(empty)</code>, wakes up and starts the next iteration.</li>
+  </ol>
+
+  <div class="diagram-wrap">
+    <svg width="100%" viewBox="0 0 680 300" role="img">
+      <title>Semaphore handshake between producer and consumer</title>
+      <desc>A rectangular loop: Producer posts full, which the Consumer waits on; Consumer posts empty, which the Producer waits on.</desc>
+      <defs>
+        <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+      <rect x="60" y="40" width="180" height="56" rx="8" fill="rgba(82,199,147,0.12)" stroke="var(--good)" stroke-width="1"/>
+      <text x="150" y="58" text-anchor="middle" dominant-baseline="central" fill="var(--good)" font-size="14" font-weight="600">Producer</text>
+      <text x="150" y="76" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">writes chunk, head++</text>
+
+      <rect x="440" y="40" width="180" height="56" rx="8" fill="rgba(224,168,62,0.12)" stroke="var(--warn)" stroke-width="1"/>
+      <text x="530" y="58" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="14" font-weight="600">full++</text>
+      <text x="530" y="76" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">signals data ready</text>
+
+      <rect x="440" y="200" width="180" height="56" rx="8" fill="rgba(224,97,107,0.12)" stroke="var(--bad)" stroke-width="1"/>
+      <text x="530" y="218" text-anchor="middle" dominant-baseline="central" fill="var(--bad)" font-size="14" font-weight="600">Consumer</text>
+      <text x="530" y="236" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">reads chunk, tail++</text>
+
+      <rect x="60" y="200" width="180" height="56" rx="8" fill="rgba(224,168,62,0.12)" stroke="var(--warn)" stroke-width="1"/>
+      <text x="150" y="218" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="14" font-weight="600">empty++</text>
+      <text x="150" y="236" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">signals slot free</text>
+
+      <rect x="280" y="120" width="120" height="56" rx="8" fill="rgba(255,255,255,0.03)" stroke="var(--border)" stroke-width="1"/>
+      <text x="340" y="138" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="14" font-weight="600">Ring buffer</text>
+      <text x="340" y="156" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">64 slots</text>
+
+      <text x="340" y="30" text-anchor="middle" fill="var(--text-dim)" font-size="12">sem_post(full)</text>
+      <line x1="240" y1="68" x2="440" y2="68" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+      <text x="460" y="148" text-anchor="start" fill="var(--text-dim)" font-size="12">sem_wait(full)</text>
+      <line x1="530" y1="96" x2="530" y2="200" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+      <text x="340" y="285" text-anchor="middle" fill="var(--text-dim)" font-size="12">sem_post(empty)</text>
+      <line x1="440" y1="228" x2="240" y2="228" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+      <text x="160" y="148" text-anchor="start" fill="var(--text-dim)" font-size="12">sem_wait(empty)</text>
+      <line x1="150" y1="200" x2="150" y2="96" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    </svg>
+  </div>
+
+  <p>This is why it's called a handshake: the two counting semaphores double as both the concurrency
+  throttle (never more than 64 in-flight, un-consumed chunks — <code>empty</code> physically can't go
+  negative) and the wakeup mechanism (no polling, no spin loop — <code>sem_wait</code> blocks the
+  process in the kernel until signaled).</p>
+
+  <p><strong>One-time setup sequence</strong> (in <code>main()</code>, not looped):
+  <code>shm_unlink/sem_unlink</code> (clear stale state) &rarr; <code>shm_open</code> (create the
+  named object) &rarr; <code>ftruncate</code> (give it a size) &rarr; <code>mmap</code> (map into
+  this process's address space) &rarr; <code>sem_open</code> &times;2 (create <code>empty</code>
+  initialized to 64, <code>full</code> initialized to 0) &rarr; <code>fork()</code> (mapped memory
+  and semaphore handles are inherited by the child) &rarr; <code>waitpid</code> (parent blocks until
+  the child's <code>exit(0)</code>) &rarr; <code>sem_close</code>/<code>munmap</code>/<code>*_unlink</code>
+  (teardown).</p>
+
+  <p><strong>Important distinction if asked in an interview</strong>: <code>sem_wait</code>/
+  <code>sem_post</code> are <em>not</em> Unix signals (<code>SIGKILL</code>, <code>signal()</code>/
+  <code>sigaction()</code> — a different, older async-notification mechanism). They're semaphore
+  wait/wake operations — classically even called "wait" and "signal" in Dijkstra's original P/V
+  terminology, so the word "signal" is correct here, just be ready to clarify which kind you mean.
+  Under the hood: <code>sem_wait</code> checks the kernel-held counter; if &gt;0 it decrements and
+  returns immediately; if 0, the kernel removes the calling process from the run queue (blocked,
+  0% CPU — not spinning) and parks it on that semaphore's wait list. <code>sem_post</code>
+  increments the counter and, if anyone is parked on the wait list, moves one back onto the run
+  queue.</p>
+
+  <h2>6. Worked trace — 4 slots, 6 chunks</h2>
+  <p>The real program uses 64 slots and 200,000 chunks. Here it's shrunk to 4 slots and 6 chunks so
+  every semaphore tick is visible by hand, including the moment the producer actually blocks and
+  gets woken back up (step 7 &rarr; 8). Same code, smaller numbers.</p>
+
+  <div class="stepper">
+    <div class="controls">
+      <button id="prevBtn" onclick="stepTo(currentStep-1)">Prev</button>
+      <div class="steplabel" id="stepLabel">Step 1 of 14</div>
+      <button id="nextBtn" onclick="stepTo(currentStep+1)">Next</button>
+    </div>
+    <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+    <div class="badge" id="actorBadge"></div>
+    <p class="actiontext" id="actionText"></p>
+    <div class="counters">
+      <div class="counter">
+        <div class="clabel">empty (free slots)</div>
+        <div class="cval" id="emptyVal">4</div>
+      </div>
+      <div class="counter">
+        <div class="clabel">full (ready items)</div>
+        <div class="cval" id="fullVal">0</div>
+      </div>
+    </div>
+    <div class="idxline">ring buffer, 4 slots &mdash; head <span id="headVal">0</span>, tail <span id="tailVal">0</span></div>
+    <div class="slots" id="slots"></div>
+  </div>
+
+  <p>By step 13 everything's back to <code>empty=4, full=0, head=tail=6</code> — same shape as the
+  start, just 6 chunks further along. In the real program this exact cycle just runs 200,000 times
+  with a 64-slot buffer instead of 4.</p>
+
+  <h2>7. What to say out loud in an interview</h2>
+  <ul class="soundbites">
+    <li>"This is zero-copy IPC — the only thing that ever moves between processes is a pointer update and a semaphore signal, not the 256-float payload."</li>
+    <li>"The correctness argument isn't 'no shared state,' it's 'each field of the shared state has exactly one writer.'"</li>
+    <li><code>volatile</code> here is doing two unrelated jobs — documenting cross-process visibility intent on <code>head</code>/<code>tail</code>, and defeating dead-code elimination on the benchmark's <code>sink</code> — don't conflate them if asked.</li>
+    <li>"This is the fast half of the tradeoff in <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c" target="_blank" rel="noopener">microkernel_message_passing.c</a> — same problem, ~12x slower there because every chunk gets copied twice through a kernel queue instead of just sitting in memory both sides already see."</li>
+  </ul>
+
+  <footer>
+    <p>Part of <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">os-ipc-interview-prep</a>. See the <a href="index.html">main topic overview</a> for the other 5 topics.</p>
+  </footer>
+</main>
+<script>
+const steps = [
+{actor:'init', action:'Initial state. empty=4 means all 4 slots are free; full=0 means nothing has been produced yet.', empty:4, full:0, head:0, tail:0, slots:[{status:'empty'},{status:'empty'},{status:'empty'},{status:'empty'}]},
+{actor:'producer', action:'Producer: sem_wait(empty) succeeds, 4→3. Writes chunk seq 0 into slot 0 (head % 4). head++. sem_post(full), 0→1.', empty:3, full:1, head:1, tail:0, slots:[{status:'full',seq:0},{status:'empty'},{status:'empty'},{status:'empty'}]},
+{actor:'producer', action:'Producer: sem_wait(empty) 3→2. Writes seq 1 into slot 1. head++. sem_post(full) 1→2.', empty:2, full:2, head:2, tail:0, slots:[{status:'full',seq:0},{status:'full',seq:1},{status:'empty'},{status:'empty'}]},
+{actor:'consumer', action:'Consumer: sem_wait(full) 2→1. Reads slot 0 (seq 0). tail++. sem_post(empty) 2→3.', empty:3, full:1, head:2, tail:1, slots:[{status:'empty'},{status:'full',seq:1},{status:'empty'},{status:'empty'}]},
+{actor:'producer', action:'Producer: sem_wait(empty) 3→2. Writes seq 2 into slot 2. head++. sem_post(full) 1→2.', empty:2, full:2, head:3, tail:1, slots:[{status:'empty'},{status:'full',seq:1},{status:'full',seq:2},{status:'empty'}]},
+{actor:'producer', action:'Producer: sem_wait(empty) 2→1. Writes seq 3 into slot 3. head++. sem_post(full) 2→3.', empty:1, full:3, head:4, tail:1, slots:[{status:'empty'},{status:'full',seq:1},{status:'full',seq:2},{status:'full',seq:3}]},
+{actor:'producer', action:'Producer: sem_wait(empty) 1→0. Writes seq 4 into slot 0 — head wraps around (head % 4). head++. sem_post(full) 3→4. Buffer is now completely full.', empty:0, full:4, head:5, tail:1, slots:[{status:'full',seq:4},{status:'full',seq:1},{status:'full',seq:2},{status:'full',seq:3}]},
+{actor:'blocked', action:'Producer: sem_wait(empty) — counter is 0. The kernel parks this process on empty’s wait queue. It uses 0% CPU while blocked — it is not spinning.', empty:0, full:4, head:5, tail:1, slots:[{status:'full',seq:4},{status:'full',seq:1},{status:'full',seq:2},{status:'full',seq:3}]},
+{actor:'consumer', action:'Consumer: sem_wait(full) 4→3. Reads slot 1 (seq 1). tail++. sem_post(empty) 0→1 — this wakes the blocked producer.', empty:1, full:3, head:5, tail:2, slots:[{status:'full',seq:4},{status:'empty'},{status:'full',seq:2},{status:'full',seq:3}]},
+{actor:'producer', action:'Producer resumes: its sem_wait(empty) call from two steps ago now completes, 1→0. Writes seq 5 into slot 1. head++. sem_post(full) 3→4. All 6 chunks produced — producer exits.', empty:0, full:4, head:6, tail:2, slots:[{status:'full',seq:4},{status:'full',seq:5},{status:'full',seq:2},{status:'full',seq:3}]},
+{actor:'consumer', action:'Consumer: sem_wait(full) 4→3. Reads slot 2 (seq 2). tail++. sem_post(empty) 0→1.', empty:1, full:3, head:6, tail:3, slots:[{status:'full',seq:4},{status:'full',seq:5},{status:'empty'},{status:'full',seq:3}]},
+{actor:'consumer', action:'Consumer: sem_wait(full) 3→2. Reads slot 3 (seq 3). tail++. sem_post(empty) 1→2.', empty:2, full:2, head:6, tail:4, slots:[{status:'full',seq:4},{status:'full',seq:5},{status:'empty'},{status:'empty'}]},
+{actor:'consumer', action:'Consumer: sem_wait(full) 2→1. Reads slot 0 (seq 4) — tail wraps around. tail++. sem_post(empty) 2→3.', empty:3, full:1, head:6, tail:5, slots:[{status:'empty'},{status:'full',seq:5},{status:'empty'},{status:'empty'}]},
+{actor:'consumer', action:'Consumer: sem_wait(full) 1→0. Reads slot 1 (seq 5). tail++. sem_post(empty) 3→4. All 6 chunks consumed — buffer is empty again, exactly matching the initial state.', empty:4, full:0, head:6, tail:6, slots:[{status:'empty'},{status:'empty'},{status:'empty'},{status:'empty'}]}
+];
+let currentStep = 0;
+function render(){
+  const s = steps[currentStep];
+  document.getElementById('stepLabel').textContent = `Step ${currentStep+1} of ${steps.length}`;
+  document.getElementById('progressBar').style.width = Math.round(((currentStep+1)/steps.length)*100) + '%';
+  const badge = document.getElementById('actorBadge');
+  if (s.actor === 'producer') {
+    badge.textContent = 'Producer';
+    badge.style.background = 'rgba(82,199,147,0.15)';
+    badge.style.color = 'var(--good)';
+  } else if (s.actor === 'consumer') {
+    badge.textContent = 'Consumer';
+    badge.style.background = 'rgba(224,97,107,0.15)';
+    badge.style.color = 'var(--bad)';
+  } else if (s.actor === 'blocked') {
+    badge.textContent = 'Producer — blocked';
+    badge.style.background = 'rgba(224,168,62,0.18)';
+    badge.style.color = 'var(--warn)';
+  } else {
+    badge.textContent = 'Initial state';
+    badge.style.background = 'var(--bg-code)';
+    badge.style.color = 'var(--text-dim)';
+  }
+  document.getElementById('actionText').textContent = s.action;
+  document.getElementById('emptyVal').textContent = s.empty;
+  document.getElementById('fullVal').textContent = s.full;
+  document.getElementById('headVal').textContent = s.head;
+  document.getElementById('tailVal').textContent = s.tail;
+  const slotsEl = document.getElementById('slots');
+  slotsEl.innerHTML = '';
+  s.slots.forEach((slot, i) => {
+    const div = document.createElement('div');
+    div.className = 'slot';
+    if (slot.status === 'full') { div.style.borderColor = 'var(--accent)'; }
+    const idxLabel = document.createElement('div');
+    idxLabel.className = 'sidx';
+    idxLabel.textContent = 'slot ' + i;
+    const valLabel = document.createElement('div');
+    valLabel.className = 'sval';
+    valLabel.style.color = slot.status === 'full' ? 'var(--accent)' : 'var(--text-dim)';
+    valLabel.textContent = slot.status === 'full' ? ('seq ' + slot.seq) : '—';
+    div.appendChild(idxLabel);
+    div.appendChild(valLabel);
+    let markers = [];
+    if (i === s.head % 4) markers.push('▼ head');
+    if (i === s.tail % 4) markers.push('▲ tail');
+    if (markers.length) {
+      const m = document.createElement('div');
+      m.className = 'smark';
+      m.textContent = markers.join(' / ');
+      div.appendChild(m);
+    }
+    slotsEl.appendChild(div);
+  });
+  document.getElementById('prevBtn').disabled = currentStep === 0;
+  document.getElementById('nextBtn').disabled = currentStep === steps.length - 1;
+}
+function stepTo(n){
+  if (n < 0 || n >= steps.length) return;
+  currentStep = n;
+  render();
+}
+render();
+</script>
+</body>
+</html>
