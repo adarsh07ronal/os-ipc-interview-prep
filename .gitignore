@@ -1,0 +1,23 @@
+# Compiled binaries (built via `make` from the .c sources)
+01_ipc_audio_microkernel/traditional_shared_buffer
+01_ipc_audio_microkernel/microkernel_message_passing
+02_semaphores/producer_consumer_sem
+02_semaphores/binary_semaphore_mutex
+03_mutual_exclusion/petersons_algorithm
+03_mutual_exclusion/pthread_mutex_demo
+03_mutual_exclusion/spinlock_atomic
+04_deadlock/deadlock_demo
+04_deadlock/deadlock_prevention_ordering
+04_deadlock/deadlock_avoidance_bankers
+05_multiprocess_comm/anon_pipe
+05_multiprocess_comm/named_pipe_fifo
+05_multiprocess_comm/shared_memory_mmap
+05_multiprocess_comm/sysv_message_queue
+05_multiprocess_comm/unix_domain_socket
+06_multithreading/basic_threads
+06_multithreading/thread_pool
+06_multithreading/producer_consumer_threads
+
+*.o
+*.dSYM/
+.DS_Store

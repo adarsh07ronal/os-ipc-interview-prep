@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --bg-panel: #161a20;
+    --bg-code: #10131a;
+    --border: #262c36;
+    --text: #dbe1e8;
+    --text-dim: #8891a0;
+    --accent: #5aa9ff;
+    --accent-dim: #2f4a6b;
+    --good: #52c793;
+    --warn: #e0a83e;
+    --bad: #e0616b;
+    --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.6;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code {
+    background: var(--bg-code);
+    padding: 0.1em 0.4em;
+    border-radius: 4px;
+    font-size: 0.9em;
+    border: 1px solid var(--border);
+  }
+  pre {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem 1.2rem;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  pre code { background: none; border: none; padding: 0; font-size: inherit; }
+
+  .layout { display: flex; max-width: 1200px; margin: 0 auto; }
+  nav.toc {
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    width: 250px; flex-shrink: 0; padding: 2rem 1rem 2rem 1.5rem;
+    border-right: 1px solid var(--border);
+  }
+  nav.toc h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); margin: 0 0 1rem; }
+  nav.toc ol { list-style: none; padding: 0; margin: 0; counter-reset: topic; }
+  nav.toc li { counter-increment: topic; margin-bottom: 0.5rem; }
+  nav.toc a { font-size: 14px; color: var(--text); display: block; padding: 4px 0; }
+  nav.toc a::before { content: counter(topic) ". "; color: var(--accent); }
+  nav.toc a:hover { color: var(--accent); text-decoration: none; }
+
+  main { flex: 1; min-width: 0; padding: 2rem 3rem 6rem; }
+  header.hero { padding: 1rem 0 2.5rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 30px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+  header.hero .badges { margin-top: 1rem; display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge { font-size: 12px; background: var(--bg-panel); border: 1px solid var(--border); padding: 3px 10px; border-radius: 20px; color: var(--text-dim); }
+
+  section.topic { margin-bottom: 4rem; scroll-margin-top: 1.5rem; }
+  section.topic h2 { font-size: 22px; margin: 0 0 0.3rem; }
+  section.topic .subtitle { color: var(--text-dim); font-size: 14px; margin-bottom: 1.5rem; }
+  section.topic h3 { font-size: 16px; margin: 2rem 0 0.8rem; color: var(--text); }
+
+  .files { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 1.2rem; }
+  .files a.file-pill {
+    font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel);
+    border: 1px solid var(--border); padding: 4px 10px; border-radius: 6px; color: var(--accent);
+  }
+
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+
+  .callout.good { border-left-color: var(--good); background: rgba(82,199,147,0.07); }
+  .callout.good .label { color: var(--good); }
+  .callout.warn { border-left-color: var(--warn); background: rgba(224,168,62,0.07); }
+  .callout.warn .label { color: var(--warn); }
+
+  table.cmp { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 14px; }
+  table.cmp th, table.cmp td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; vertical-align: top; }
+  table.cmp th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 13px; }
+  table.cmp td.good-cell { color: var(--good); }
+  table.cmp td.bad-cell { color: var(--bad); }
+
+  .output {
+    background: #05070a; border: 1px solid var(--border); border-radius: 8px;
+    padding: 0.9rem 1.1rem; font-family: var(--mono); font-size: 12.5px; color: var(--good);
+    margin: 1rem 0; white-space: pre-wrap;
+  }
+  .output .comment { color: var(--text-dim); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+  @media (max-width: 900px) {
+    nav.toc { display: none; }
+    main { padding: 1.5rem; }
+    .grid2 { grid-template-columns: 1fr; }
+  }
+
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc">
+    <h2>Topics</h2>
+    <ol>
+      <li><a href="#topic1">IPC in audio: microkernel vs traditional</a></li>
+      <li><a href="#topic2">Semaphores</a></li>
+      <li><a href="#topic3">Mutual exclusion</a></li>
+      <li><a href="#topic4">Deadlock: detect, prevent, avoid</a></li>
+      <li><a href="#topic5">Multi-process communication</a></li>
+      <li><a href="#topic6">Multithreading</a></li>
+    </ol>
+    <h2 style="margin-top:2rem;">Repo</h2>
+    <ol style="counter-reset: none;">
+      <li style="counter-increment: none; margin-bottom:0.5rem;"><a href="../README.md">README</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <h1>OS / IPC Interview Prep</h1>
+      <p>Runnable, tested C (POSIX) reference programs for classic operating-systems interview
+         topics — IPC, semaphores, mutual exclusion, deadlock, multi-process communication, and
+         multithreading. Every snippet below was actually compiled and run; timing numbers are real
+         measurements, not estimates.</p>
+      <p>Built and tested on macOS (Apple clang), portable to Linux. Platform gotchas are called out
+         explicitly — they're common interview trick questions in their own right.</p>
+      <div class="badges">
+        <span class="badge">C / POSIX</span>
+        <span class="badge">pthreads</span>
+        <span class="badge">System V IPC</span>
+        <span class="badge">POSIX semaphores &amp; shared memory</span>
+        <span class="badge">Unix domain sockets</span>
+      </div>
+    </header>
+
+    <!-- ================= TOPIC 1 ================= -->
+    <section class="topic" id="topic1">
+      <h2>1. IPC in audio processing: microkernel vs traditional</h2>
+      <p class="subtitle">Two architectures for moving PCM audio between an app and the audio driver, measured head-to-head.</p>
+
+      <p>In a <strong>monolithic kernel</strong> (or a traditional shared-memory audio stack like
+      Linux ALSA's mmap mode, or CoreAudio's shared ring buffers), the app and the audio subsystem
+      map the <em>same physical memory</em>. Producing and consuming samples is just ordinary memory
+      access — the kernel is barely involved once the mapping is set up.</p>
+
+      <p>In a <strong>microkernel</strong> (QNX Neutrino, used in automotive infotainment/audio; seL4),
+      the audio driver is an isolated user-space server. Nothing is shared. Every chunk of audio
+      crosses an explicit, kernel-mediated <strong>message-passing</strong> channel: the client sends
+      a message (copy #1: user → kernel), the server receives it (copy #2: kernel → server), processes
+      it, and replies — a synchronous send/receive/reply transaction, mirroring QNX's
+      <code>MsgSend()/MsgReceive()/MsgReply()</code>.</p>
+
+      <div class="files">
+        <a class="file-pill" href="../01_ipc_audio_microkernel/traditional_shared_buffer.c">traditional_shared_buffer.c</a>
+        <a class="file-pill" href="../01_ipc_audio_microkernel/microkernel_message_passing.c">microkernel_message_passing.c</a>
+      </div>
+
+      <h3>Measured comparison</h3>
+      <p>Both programs stream 200,000 audio chunks (256 samples each) between a producer/client and
+      consumer/server process on the same machine, timing the full run:</p>
+      <div class="output">$ ./traditional_shared_buffer
+[traditional/shared-memory] 200000 chunks in 174.30 ms  (0.871 us/chunk, 1147479.8 chunks/sec)
+
+$ ./microkernel_message_passing
+[microkernel/message-passing] 200000 chunks in 2166.88 ms  (10.834 us/chunk, 92298.6 chunks/sec)</div>
+
+      <div class="callout">
+        <div class="label">Result</div>
+        <p>Shared memory was <strong>~12.4x faster</strong> per chunk in this run. That gap is the
+        entire IPC tradeoff in one number: every microkernel message crosses a syscall boundary and
+        copies data twice, where shared memory just touches a pointer.</p>
+      </div>
+
+      <h3>Tradeoff table</h3>
+      <table class="cmp">
+        <tr><th>Property</th><th>Traditional / shared memory</th><th>Microkernel / message passing</th></tr>
+        <tr><td>Data movement</td><td class="good-cell">Zero-copy (same physical pages)</td><td class="bad-cell">Copied twice per message (user→kernel→user)</td></tr>
+        <tr><td>Latency / throughput</td><td class="good-cell">~12x faster in this benchmark</td><td class="bad-cell">Syscall + scheduling overhead per chunk</td></tr>
+        <tr><td>Fault isolation</td><td class="bad-cell">A driver bug can corrupt the app's memory (same address space)</td><td class="good-cell">Driver crash can't corrupt client memory — kernel enforces the boundary</td></tr>
+        <tr><td>Security / access control</td><td class="bad-cell">Anything with the mapping can read/write freely</td><td class="good-cell">Kernel can authenticate/filter every message</td></tr>
+        <tr><td>Debuggability</td><td class="bad-cell">A corrupted shared buffer is hard to trace back to its writer</td><td class="good-cell">Every transaction is a discrete, loggable message</td></tr>
+        <tr><td>Real-world examples</td><td>ALSA mmap mode, CoreAudio HAL, in-kernel monolithic drivers</td><td>QNX Neutrino automotive audio, seL4 IPC endpoints</td></tr>
+      </table>
+
+      <div class="callout warn">
+        <div class="label">Why this matters in an interview</div>
+        <p>This is the classic microkernel-vs-monolithic tradeoff in miniature: monolithic/shared-memory
+        designs win on raw performance, microkernel/message-passing designs win on isolation and
+        fault containment. Automotive and safety-critical audio (QNX) accepts the throughput hit
+        because a crashed audio driver must never be able to corrupt the rest of the system.</p>
+      </div>
+
+      <h3>Tricks in the code</h3>
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>macOS has <strong>no unnamed POSIX semaphores</strong> — <code>sem_init()</code> compiles
+        but fails at runtime with <code>ENOSYS</code>. Both files use <em>named</em> semaphores
+        (<code>sem_open</code>) instead, which work identically on Linux.</p>
+      </div>
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>macOS has <strong>no POSIX message queues</strong> (<code>mqueue.h</code> doesn't exist on
+        Darwin). The microkernel demo uses <strong>SysV message queues</strong>
+        (<code>sys/msg.h</code>) instead — portable across macOS and Linux, and a closer analog to
+        QNX's message-passing model anyway (explicit queue handle, discrete messages).</p>
+      </div>
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>The shared-memory ring buffer is single-producer/single-consumer, so it deliberately has
+        <strong>no mutex</strong> — only the producer writes <code>head</code>, only the consumer
+        writes <code>tail</code>. Adding a mutex there would be unnecessary overhead. The moment you
+        have multiple producers or consumers (topic 2), you need one.</p>
+      </div>
+
+      <pre><code>sem_wait(empty);                         /* block for a free slot */
+audio_chunk_t *c = &amp;rb-&gt;slots[rb-&gt;head % RING_SLOTS];
+memcpy_samples_in(c, ...);
+rb-&gt;head++;                              /* zero-copy: data already in shared mem */
+sem_post(full);                          /* wake consumer */</code></pre>
+    </section>
+
+    <!-- ================= TOPIC 2 ================= -->
+    <section class="topic" id="topic2">
+      <h2>2. Semaphores</h2>
+      <p class="subtitle">Counting semaphores, binary semaphores as mutexes, and the ownership distinction interviewers probe for.</p>
+
+      <div class="files">
+        <a class="file-pill" href="../02_semaphores/producer_consumer_sem.c">producer_consumer_sem.c</a>
+        <a class="file-pill" href="../02_semaphores/binary_semaphore_mutex.c">binary_semaphore_mutex.c</a>
+      </div>
+
+      <h3>Bounded buffer, multiple producers &amp; consumers</h3>
+      <p><code>producer_consumer_sem.c</code> uses the textbook pattern of <strong>two counting
+      semaphores plus one binary semaphore (mutex)</strong>: <code>empty</code> counts free slots,
+      <code>full</code> counts filled slots, and <code>mutex</code> protects the shared head/tail
+      indices (needed once you have more than one producer or consumer thread).</p>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>Order matters: always acquire the counting semaphore (<code>empty</code>/<code>full</code>)
+        <em>before</em> the mutex, and release the mutex <em>before</em> posting the other counting
+        semaphore. Acquiring the mutex first risks deadlock — a thread can end up holding the mutex
+        while blocked on <code>empty</code>/<code>full</code>, and everyone else queues up behind it.</p>
+      </div>
+
+      <h3>Race condition, then fixed with a binary semaphore</h3>
+      <p><code>binary_semaphore_mutex.c</code> runs the same increment loop twice — once unprotected,
+      once guarded by a binary semaphore (initial value 1) — across 8 threads:</p>
+      <div class="output">no protection                expected=800000    actual=229243    *** RACE CONDITION ***
+binary semaphore (mutex)     expected=800000    actual=800000    OK</div>
+
+      <div class="callout warn">
+        <div class="label">Trick</div>
+        <p>The unsafe version only reliably shows the race if the shared counter is
+        <code>volatile</code> — otherwise <code>-O2</code> hoists it into a register for the whole
+        loop and the race window nearly vanishes, making the bug look like it "doesn't happen."
+        Compiler optimization hiding a race is itself a common interview gotcha.</p>
+      </div>
+
+      <h3>Semaphore vs mutex: the ownership question</h3>
+      <table class="cmp">
+        <tr><th></th><th>Semaphore</th><th>Mutex</th></tr>
+        <tr><td>Ownership</td><td>None — any thread can <code>post()</code>, even one that never <code>wait()</code>'d</td><td>Strict — only the locking thread may unlock (UB otherwise)</td></tr>
+        <tr><td>Value</td><td>Counter (0..N) — can represent "how many resources"</td><td>Binary, implicit</td></tr>
+        <tr><td>Typical use</td><td>Signaling between threads/processes, throttling concurrency</td><td>Protecting a critical section</td></tr>
+      </table>
+      <p>The repo also demonstrates a counting semaphore used purely to <strong>throttle
+      concurrency</strong> — capping how many worker threads can hold a simulated "connection" at
+      once (<code>MAX_CONCURRENT_CONNECTIONS</code> in <code>binary_semaphore_mutex.c</code>), which
+      is the other semaphore use case that comes up constantly in interviews (connection pools, rate
+      limiters).</p>
+    </section>
+
+    <!-- ================= TOPIC 3 ================= -->
+    <section class="topic" id="topic3">
+      <h2>3. Mutual exclusion</h2>
+      <p class="subtitle">Software-only (Peterson's), OS-provided (pthread mutex variants), and lock-free (spinlock) approaches.</p>
+
+      <div class="files">
+        <a class="file-pill" href="../03_mutual_exclusion/petersons_algorithm.c">petersons_algorithm.c</a>
+        <a class="file-pill" href="../03_mutual_exclusion/pthread_mutex_demo.c">pthread_mutex_demo.c</a>
+        <a class="file-pill" href="../03_mutual_exclusion/spinlock_atomic.c">spinlock_atomic.c</a>
+      </div>
+
+      <h3>Peterson's algorithm</h3>
+      <p>Two threads, two flags, one <code>turn</code> variable — no hardware atomics needed in the
+      original 1981 formulation. Included because it's a favorite interview derivation exercise, not
+      because you'd ship it.</p>
+      <pre><code>flag[self] = 1;
+turn = other;
+atomic_thread_fence(memory_order_seq_cst);
+while (flag[other] &amp;&amp; turn == other) { /* spin */ }
+/* ... critical section ... */</code></pre>
+
+      <div class="callout">
+        <div class="label">Trick — the big one</div>
+        <p>Peterson's algorithm is only correct under <strong>sequential consistency</strong>. Real
+        CPUs reorder independent stores/loads (store buffers, out-of-order execution) — without a
+        memory fence, the write to <code>flag[self]</code> can be observed by the other core
+        <em>after</em> the read of <code>flag[other]</code>, breaking mutual exclusion.
+        <code>volatile</code> alone only stops the <em>compiler</em> from reordering — it says
+        nothing about the CPU. <code>atomic_thread_fence(memory_order_seq_cst)</code> is what
+        actually makes this safe on modern multicore hardware.</p>
+      </div>
+
+      <h3>pthread_mutex_t: three flavors</h3>
+      <table class="cmp">
+        <tr><th>Type</th><th>Behavior</th></tr>
+        <tr><td><code>PTHREAD_MUTEX_NORMAL</code> (default)</td><td>Locking twice from the same thread deadlocks (hangs forever)</td></tr>
+        <tr><td><code>PTHREAD_MUTEX_ERRORCHECK</code></td><td>Detects self-deadlock, returns <code>EDEADLK</code> instead of hanging</td></tr>
+        <tr><td><code>PTHREAD_MUTEX_RECURSIVE</code></td><td>Same thread may lock repeatedly; must unlock the same number of times</td></tr>
+      </table>
+      <div class="output">Error-checking mutex: locking twice from the same thread (self-deadlock)...
+  caught EDEADLK instead of hanging: Resource deadlock avoided</div>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>A mutex has <strong>ownership</strong> — only the thread that locked it may unlock it.
+        That's the concrete difference from a semaphore (topic 2), which has none. This is one of
+        the most reliable "do you actually understand both primitives" interview questions.</p>
+      </div>
+
+      <h3>Spinlock (atomic CAS) vs blocking mutex</h3>
+      <p>A spinlock busy-waits instead of asking the scheduler to block the thread. Built here from
+      <code>atomic_flag_test_and_set</code>:</p>
+      <div class="output">spinlock : expected=2000000   actual=2000000    123.68 ms  OK
+mutex    : expected=2000000   actual=2000000    44.13 ms  OK</div>
+
+      <div class="callout warn">
+        <div class="label">Result — the mutex won here</div>
+        <p>Under high contention (4 threads, tight loop, on a multicore machine) the blocking mutex
+        was <strong>~2.8x faster</strong> than the spinlock in this run — threads spinning on the
+        lock burn CPU cycles that the OS scheduler could otherwise give to the thread that actually
+        holds it. Spinlocks only pay off when critical sections are extremely short and contention
+        is low; on a single core they're almost always the wrong choice, since the lock holder can't
+        even run while the spinner hogs the CPU.</p>
+      </div>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>Spinlocks + priority: if a low-priority thread holds a spinlock and gets preempted,
+        higher-priority threads spinning on it burn CPU without making progress —
+        <strong>priority inversion</strong>, a classic real-time-systems gotcha and part of why
+        RTOS/microkernel code is careful about spinlock hold times.</p>
+      </div>
+    </section>
+
+    <!-- ================= TOPIC 4 ================= -->
+    <section class="topic" id="topic4">
+      <h2>4. Deadlock: detection, prevention, avoidance</h2>
+      <p class="subtitle">Three distinct strategies interviewers expect you to be able to tell apart.</p>
+
+      <div class="files">
+        <a class="file-pill" href="../04_deadlock/deadlock_demo.c">deadlock_demo.c</a>
+        <a class="file-pill" href="../04_deadlock/deadlock_prevention_ordering.c">deadlock_prevention_ordering.c</a>
+        <a class="file-pill" href="../04_deadlock/deadlock_avoidance_bankers.c">deadlock_avoidance_bankers.c</a>
+      </div>
+
+      <h3>The four Coffman conditions</h3>
+      <p>A deadlock requires all four to hold simultaneously: <strong>mutual exclusion</strong>
+      (resources aren't shareable), <strong>hold and wait</strong> (a thread holds one resource
+      while waiting for another), <strong>no preemption</strong> (resources can't be forcibly taken
+      back), and <strong>circular wait</strong> (a cycle of threads each waiting on the next).
+      Break any one of them and deadlock becomes structurally impossible.</p>
+
+      <h3>Detection (timeout-based)</h3>
+      <p><code>deadlock_demo.c</code> deliberately creates the classic bug — thread A locks
+      mutex1 then mutex2, thread B locks mutex2 then mutex1 — and detects the resulting deadlock via
+      a timed lock attempt instead of hanging forever:</p>
+      <div class="output">Thread A: locking mutex1...
+Thread B: locking mutex2...
+Thread A: trying to lock mutex2 (with 2s timeout)...
+Thread B: trying to lock mutex1 (with 2s timeout)...
+Thread B: *** TIMED OUT waiting for mutex1 -- deadlock detected! ***</div>
+
+      <div class="callout warn">
+        <div class="label">Trick</div>
+        <p><code>pthread_mutex_timedlock()</code> is a <strong>Linux/glibc extension</strong> and
+        does not exist on macOS/BSD. Portable code has to poll with
+        <code>pthread_mutex_trylock()</code> in a sleep loop instead (<code>timed_trylock()</code> in
+        the source) — a real portability gotcha, not just a toy substitution.</p>
+      </div>
+
+      <h3>Prevention (attack a Coffman condition structurally)</h3>
+      <p><code>deadlock_prevention_ordering.c</code> demonstrates two prevention techniques:</p>
+      <div class="grid2">
+        <div>
+          <h3 style="margin-top:0;">Global lock ordering</h3>
+          <p style="font-size:14px;">Every thread acquires locks in the same total order (e.g. by a
+          fixed ID), eliminating circular wait entirely. Shown on a bidirectional bank-transfer
+          example that locks the lower account ID first regardless of transfer direction.</p>
+        </div>
+        <div>
+          <h3 style="margin-top:0;">Trylock + backoff</h3>
+          <p style="font-size:14px;">If the second lock isn't immediately available, release
+          everything held and retry after a delay — attacks "hold and wait" instead of "circular
+          wait."</p>
+        </div>
+      </div>
+
+      <h3>Avoidance: Banker's algorithm</h3>
+      <p>Avoidance is dynamic, not structural: given each process's declared maximum resource need,
+      simulate whether granting a request leaves the system in a <strong>safe state</strong> (some
+      order exists in which every process could still finish). If not, deny or delay the request.</p>
+      <div class="output">Initial state safety check:
+  SAFE. Example safe sequence: P1 -> P3 -> P4 -> P0 -> P2
+
+P1 requests (1,0,2) -- classic textbook example, should be GRANTED:
+Process 1: request GRANTED. Safe sequence: P1 -> P3 -> P4 -> P0 -> P2
+
+P0 requests (0,2,0) -- would leave an unsafe state, should be DENIED:
+Process 0: request DENIED -- granting it would lead to an UNSAFE state (deadlock risk).</div>
+
+      <table class="cmp">
+        <tr><th>Strategy</th><th>How it works</th><th>Cost / tradeoff</th></tr>
+        <tr><td>Detection</td><td>Let deadlock happen, notice it (timeout or wait-for graph), recover</td><td>Cheapest to implement; wasteful when it triggers (kill/rollback)</td></tr>
+        <tr><td>Prevention</td><td>Attack a Coffman condition structurally (e.g. lock ordering)</td><td>Cheap at runtime; constrains how code can be written</td></tr>
+        <tr><td>Avoidance</td><td>Banker's algorithm: only grant requests that keep the system in a safe state</td><td>Requires knowing max resource needs upfront — rarely practical outside textbooks/embedded RTOS</td></tr>
+      </table>
+    </section>
+
+    <!-- ================= TOPIC 5 ================= -->
+    <section class="topic" id="topic5">
+      <h2>5. Multi-process communication</h2>
+      <p class="subtitle">Five IPC mechanisms, same message content, different tradeoffs in boundaries, speed, and coupling.</p>
+
+      <div class="files">
+        <a class="file-pill" href="../05_multiprocess_comm/anon_pipe.c">anon_pipe.c</a>
+        <a class="file-pill" href="../05_multiprocess_comm/named_pipe_fifo.c">named_pipe_fifo.c</a>
+        <a class="file-pill" href="../05_multiprocess_comm/shared_memory_mmap.c">shared_memory_mmap.c</a>
+        <a class="file-pill" href="../05_multiprocess_comm/sysv_message_queue.c">sysv_message_queue.c</a>
+        <a class="file-pill" href="../05_multiprocess_comm/unix_domain_socket.c">unix_domain_socket.c</a>
+      </div>
+
+      <table class="cmp">
+        <tr><th>Mechanism</th><th>Related processes only?</th><th>Message boundaries?</th><th>Notes</th></tr>
+        <tr><td>Anonymous pipe</td><td>Yes (parent/child)</td><td class="bad-cell">No — raw byte stream</td><td>Simplest IPC; must close the unused end or reader never sees EOF</td></tr>
+        <tr><td>Named pipe (FIFO)</td><td>No — filesystem path</td><td class="bad-cell">No — raw byte stream</td><td><code>open()</code> blocks until a peer opens the other end</td></tr>
+        <tr><td>POSIX shared memory</td><td>No — named segment</td><td class="bad-cell">No — you define the layout</td><td>Fastest; needs external synchronization (semaphore/mutex)</td></tr>
+        <tr><td>SysV message queue</td><td>No — key-based</td><td class="good-cell">Yes, plus type-based filtering</td><td>Kernel-persistent until explicitly removed (<code>ipcrm</code>)</td></tr>
+        <tr><td>Unix domain socket</td><td>No — filesystem path</td><td>Depends on socket type</td><td>Bidirectional, connection-oriented; can pass open file descriptors via <code>SCM_RIGHTS</code></td></tr>
+      </table>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>Pipes, FIFOs, and <code>SOCK_STREAM</code> unix sockets are all <strong>byte streams</strong>
+        with no record boundaries — if you <code>write()</code> three times, the reader might see it
+        as one <code>read()</code> or ten. You must build your own framing (fixed-size records,
+        length-prefixing, delimiters). SysV message queues and <code>SOCK_SEQPACKET</code> unix
+        sockets preserve message boundaries for free — worth naming if an interviewer asks how to get
+        reliable, boundary-preserving IPC.</p>
+      </div>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>SysV message queue <code>mtype</code> filtering is a built-in priority/routing mechanism —
+        <code>msgrcv()</code> with a positive type gets only that exact type, a negative value gets
+        the lowest type ≤ <code>abs(value)</code>, and <code>0</code> gets messages in FIFO order.
+        Demonstrated in <code>sysv_message_queue.c</code> by draining <code>ERROR</code>-typed
+        messages before <code>INFO</code>-typed ones from the same queue.</p>
+      </div>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>Shared memory segments and SysV queues are <strong>kernel-persistent objects</strong>, like
+        files — they outlive a crashed process until explicitly removed
+        (<code>shm_unlink</code> / <code>msgctl(IPC_RMID)</code>, or <code>ipcrm</code> from the
+        shell). A process that crashes before cleanup leaks the object.</p>
+      </div>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p><code>mq_open()</code> (POSIX message queues, <code>mqueue.h</code>) does not exist on
+        macOS/Darwin at all — that's why this repo uses SysV message queues everywhere instead; they
+        work identically on macOS and Linux.</p>
+      </div>
+    </section>
+
+    <!-- ================= TOPIC 6 ================= -->
+    <section class="topic" id="topic6">
+      <h2>6. Multithreading</h2>
+      <p class="subtitle">pthread fundamentals, a reusable thread pool, and condition-variable-based producer/consumer.</p>
+
+      <div class="files">
+        <a class="file-pill" href="../06_multithreading/basic_threads.c">basic_threads.c</a>
+        <a class="file-pill" href="../06_multithreading/thread_pool.c">thread_pool.c</a>
+        <a class="file-pill" href="../06_multithreading/producer_consumer_threads.c">producer_consumer_threads.c</a>
+      </div>
+
+      <h3>Create, join, detach</h3>
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>Never pass a pointer to a loop variable into <code>pthread_create()</code> — with a
+        reused stack variable, every thread races to read the same memory. Heap-allocate a
+        per-thread argument struct instead (or cast a small integer directly through
+        <code>void *</code>).</p>
+      </div>
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>A thread that finishes without being joined or detached leaks its thread resources until
+        the process exits — a real "thread leak." Use <code>pthread_detach()</code> explicitly for
+        fire-and-forget work instead of just never joining.</p>
+      </div>
+
+      <h3>Thread pool: mutex + condition variable</h3>
+      <p>A fixed set of worker threads pull tasks from a shared bounded queue, avoiding the cost of
+      spawning a thread per task.</p>
+      <pre><code>pthread_mutex_lock(&amp;q-&gt;lock);
+while (q-&gt;count == 0 &amp;&amp; !q-&gt;shutdown)
+    pthread_cond_wait(&amp;q-&gt;not_empty, &amp;q-&gt;lock);   /* always a while loop, never if */
+...
+pthread_mutex_unlock(&amp;q-&gt;lock);</code></pre>
+
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p><code>pthread_cond_wait()</code> must always be called in a <code>while</code> loop
+        re-checking the predicate, never a plain <code>if</code>. POSIX explicitly allows
+        <strong>spurious wakeups</strong> — a condvar can wake up with no corresponding
+        signal/broadcast — and another thread may have already grabbed the task between your wakeup
+        and re-acquiring the lock.</p>
+      </div>
+      <div class="callout">
+        <div class="label">Trick</div>
+        <p>Shutdown uses <code>pthread_cond_broadcast()</code> (wakes every waiter), not
+        <code>pthread_cond_signal()</code> (wakes one) — every idle worker needs to notice the
+        shutdown flag, not just whichever one happens to be signaled.</p>
+      </div>
+
+      <h3>Semaphore-based vs condvar-based producer/consumer</h3>
+      <p>The bounded-buffer problem solved two ways — compare
+      <a href="../02_semaphores/producer_consumer_sem.c">producer_consumer_sem.c</a> (topic 2) against
+      <a href="../06_multithreading/producer_consumer_threads.c">producer_consumer_threads.c</a> here.
+      A semaphore carries its own counter; a condition variable carries none — it just parks threads
+      until signaled, so the predicate has to live in shared state that the paired mutex protects.
+      That's exactly why every <code>pthread_cond_wait()</code> needs the <code>while</code>-loop
+      re-check above, and it's a common interview follow-up: "now implement it with condition
+      variables instead."</p>
+    </section>
+
+    <footer>
+      <p>Source: <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">github.com/adarsh07ronal/os-ipc-interview-prep</a></p>
+      <p>Every program in this repo compiles with <code>-Wall -Wextra</code> with zero warnings and
+      was run to confirm the output shown above.</p>
+    </footer>
+  </main>
+</div>
+</body>
+</html>
