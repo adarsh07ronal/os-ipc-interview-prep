@@ -169,7 +169,8 @@
       <div class="files">
         <a class="file-pill" href="../01_ipc_audio_microkernel/traditional_shared_buffer.c">traditional_shared_buffer.c</a>
         <a class="file-pill" href="../01_ipc_audio_microkernel/microkernel_message_passing.c">microkernel_message_passing.c</a>
-        <a class="file-pill" href="walkthrough-shared-buffer.html" style="color: var(--good);">&#9654; full line-by-line deep dive</a>
+        <a class="file-pill" href="walkthrough-shared-buffer.html" style="color: var(--good);">&#9654; shared-buffer deep dive</a>
+        <a class="file-pill" href="walkthrough-message-passing.html" style="color: var(--good);">&#9654; message-passing deep dive</a>
       </div>
 
       <h3>Measured comparison</h3>
@@ -244,6 +245,7 @@ sem_post(full);                          /* wake consumer */</code></pre>
       <div class="files">
         <a class="file-pill" href="../02_semaphores/producer_consumer_sem.c">producer_consumer_sem.c</a>
         <a class="file-pill" href="../02_semaphores/binary_semaphore_mutex.c">binary_semaphore_mutex.c</a>
+        <a class="file-pill" href="walkthrough-semaphores.html" style="color: var(--good);">&#9654; full deep dive</a>
       </div>
 
       <h3>Bounded buffer, multiple producers &amp; consumers</h3>
@@ -297,6 +299,7 @@ binary semaphore (mutex)     expected=800000    actual=800000    OK</div>
         <a class="file-pill" href="../03_mutual_exclusion/petersons_algorithm.c">petersons_algorithm.c</a>
         <a class="file-pill" href="../03_mutual_exclusion/pthread_mutex_demo.c">pthread_mutex_demo.c</a>
         <a class="file-pill" href="../03_mutual_exclusion/spinlock_atomic.c">spinlock_atomic.c</a>
+        <a class="file-pill" href="walkthrough-mutual-exclusion.html" style="color: var(--good);">&#9654; full deep dive</a>
       </div>
 
       <h3>Peterson's algorithm</h3>
@@ -371,6 +374,7 @@ mutex    : expected=2000000   actual=2000000    44.13 ms  OK</div>
         <a class="file-pill" href="../04_deadlock/deadlock_demo.c">deadlock_demo.c</a>
         <a class="file-pill" href="../04_deadlock/deadlock_prevention_ordering.c">deadlock_prevention_ordering.c</a>
         <a class="file-pill" href="../04_deadlock/deadlock_avoidance_bankers.c">deadlock_avoidance_bankers.c</a>
+        <a class="file-pill" href="walkthrough-deadlock.html" style="color: var(--good);">&#9654; full deep dive</a>
       </div>
 
       <h3>The four Coffman conditions</h3>
@@ -447,6 +451,7 @@ Process 0: request DENIED -- granting it would lead to an UNSAFE state (deadlock
         <a class="file-pill" href="../05_multiprocess_comm/shared_memory_mmap.c">shared_memory_mmap.c</a>
         <a class="file-pill" href="../05_multiprocess_comm/sysv_message_queue.c">sysv_message_queue.c</a>
         <a class="file-pill" href="../05_multiprocess_comm/unix_domain_socket.c">unix_domain_socket.c</a>
+        <a class="file-pill" href="walkthrough-multiprocess-comm.html" style="color: var(--good);">&#9654; full deep dive</a>
       </div>
 
       <table class="cmp">
@@ -502,6 +507,7 @@ Process 0: request DENIED -- granting it would lead to an UNSAFE state (deadlock
         <a class="file-pill" href="../06_multithreading/basic_threads.c">basic_threads.c</a>
         <a class="file-pill" href="../06_multithreading/thread_pool.c">thread_pool.c</a>
         <a class="file-pill" href="../06_multithreading/producer_consumer_threads.c">producer_consumer_threads.c</a>
+        <a class="file-pill" href="walkthrough-multithreading.html" style="color: var(--good);">&#9654; full deep dive</a>
       </div>
 
       <h3>Create, join, detach</h3>

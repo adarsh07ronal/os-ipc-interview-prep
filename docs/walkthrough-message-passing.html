@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deep dive: microkernel_message_passing.c — OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216; --bg-panel: #161a20; --bg-code: #10131a; --border: #262c36;
+    --text: #dbe1e8; --text-dim: #8891a0; --accent: #5aa9ff;
+    --good: #52c793; --warn: #e0a83e; --bad: #e0616b; --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--bg-code); padding: 0.1em 0.4em; border-radius: 4px; font-size: 0.9em; border: 1px solid var(--border); }
+  main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 6rem; }
+  .breadcrumb { font-size: 13px; color: var(--text-dim); margin-bottom: 1.5rem; }
+  header.hero { padding-bottom: 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 26px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+  h2 { font-size: 21px; margin: 2.8rem 0 0.8rem; }
+  p { font-size: 14.5px; }
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+  .fnref { font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel); border: 1px solid var(--border); padding: 1px 8px; border-radius: 6px; color: var(--accent); white-space: nowrap; }
+  table.fn { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 13.5px; }
+  table.fn th, table.fn td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.fn th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+  svg text { font-family: var(--sans); }
+  .diagram-wrap { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1.5rem 0; }
+  .stepper { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1.2rem 1.4rem; margin: 1.5rem 0; }
+  .stepper .controls { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; }
+  .stepper button { background: var(--bg-code); border: 1px solid var(--border); color: var(--text); padding: 6px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .stepper button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .stepper button:disabled { opacity: 0.35; cursor: default; }
+  .stepper .steplabel { font-size: 12.5px; color: var(--text-dim); }
+  .stepper .progress { height: 4px; background: var(--bg-code); border-radius: 2px; overflow: hidden; margin-bottom: 1rem; }
+  .stepper .progress-bar { height: 100%; background: var(--accent); width: 0%; transition: width .2s; }
+  .stepper .actiontext { font-size: 13.5px; line-height: 1.6; margin: 0 0 1.1rem; min-height: 56px; color: var(--text); }
+  .stepper .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 1.1rem; }
+  .stepper .card { border-radius: 6px; padding: 0.7rem 0.9rem; background: var(--bg-code); }
+  .stepper .card .clabel { font-size: 11px; color: var(--text-dim); }
+  .stepper .card .cval { font-size: 13.5px; font-weight: 500; margin-top: 2px; }
+  .stepper .queues { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stepper .queue { background: var(--bg-code); border: 1px solid var(--border); border-radius: 6px; padding: 0.7rem 0.9rem; text-align: center; }
+  .stepper .queue .qlabel { font-size: 11px; color: var(--text-dim); }
+  .stepper .queue .qval { font-size: 15px; font-weight: 500; margin-top: 4px; }
+  ul.soundbites li { margin-bottom: 0.6rem; font-size: 14px; }
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="breadcrumb"><a href="index.html">&larr; back to OS / IPC Interview Prep</a> &middot; <a href="walkthrough-shared-buffer.html">shared-buffer deep dive</a></div>
+
+  <header class="hero">
+    <h1>Deep dive: microkernel_message_passing.c</h1>
+    <p>Line-by-line walkthrough, C-level design patterns, and a worked trace of the synchronous
+      client/server round trip over two SysV message queues from
+      <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c" target="_blank" rel="noopener">01_ipc_audio_microkernel/microkernel_message_passing.c</a>.</p>
+    <p>Read this next to <a href="walkthrough-shared-buffer.html">the shared-buffer walkthrough</a> —
+      same problem, opposite architecture: isolation and copying instead of shared memory and semaphores.</p>
+  </header>
+
+  <h2>1. High-level overview (ELI5)</h2>
+  <p>Same two conveyor-belt workers as before, but now they work in different, sealed rooms with no
+  shared table between them. To pass a tray, the sender hands it through a mail slot in the wall
+  (a message queue): the postal service (kernel) physically copies the tray's contents into its own
+  storage, then the receiver picks it up, copying it again into their own room. This isn't
+  fire-and-forget mail either — the sender stands at the slot and waits until a reply comes back
+  through a <em>second</em> slot before doing anything else: a full round trip per tray, not a
+  background drop-off.</p>
+
+  <h2>2. Structure walkthrough</h2>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L31-L32" target="_blank" rel="noopener">L31-32</a></td>
+        <td>Only two constants — no <code>RING_SLOTS</code>, because nothing is stored here; every chunk is immediately handed off.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L34-L43" target="_blank" rel="noopener">L34-43</a></td>
+        <td><code>audio_msg_t</code> (full chunk, client&rarr;server) and <code>ack_msg_t</code> (tiny reply, server&rarr;client). Both start with the mandatory SysV <code>long mtype</code> field.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L45-L49" target="_blank" rel="noopener">L45-49</a></td>
+        <td><code>now_ms()</code> — same stopwatch helper as the shared-buffer file.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L51-L64" target="_blank" rel="noopener">L51-64</a></td>
+        <td><code>client_app()</code> — for each chunk: fill the message, <code>msgsnd</code> into the request queue, then <code>msgrcv</code> on the reply queue and block until the ack arrives.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L66-L83" target="_blank" rel="noopener">L66-83</a></td>
+        <td><code>audio_driver_server()</code> — mirror image: <code>msgrcv</code> blocks until a request shows up, "processes" it, <code>msgsnd</code> a reply back. Times the run.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L85-L103" target="_blank" rel="noopener">L85-103</a></td>
+        <td><code>main()</code> — create two independent SysV queues, <code>fork()</code>, route child into the server role and parent into the client role, clean up both queues.</td></tr>
+  </table>
+
+  <h2>3. The synchronous request/reply loop</h2>
+  <div class="diagram-wrap">
+    <svg width="100%" viewBox="0 0 680 300" role="img">
+      <title>Synchronous request/reply loop between client and server via two SysV message queues</title>
+      <desc>Client sends into req_q, which the Server receives from; Server replies into rep_q, which the Client receives from, with no shared memory in the middle.</desc>
+      <defs>
+        <marker id="arrowM" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+      <rect x="60" y="40" width="180" height="56" rx="8" fill="rgba(82,199,147,0.12)" stroke="var(--good)" stroke-width="1"/>
+      <text x="150" y="58" text-anchor="middle" dominant-baseline="central" fill="var(--good)" font-size="14" font-weight="600">Client</text>
+      <text x="150" y="76" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">builds chunk, blocks for reply</text>
+
+      <rect x="440" y="40" width="180" height="56" rx="8" fill="rgba(224,168,62,0.12)" stroke="var(--warn)" stroke-width="1"/>
+      <text x="530" y="58" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="14" font-weight="600">req_q</text>
+      <text x="530" y="76" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">SysV queue, copy #1</text>
+
+      <rect x="440" y="200" width="180" height="56" rx="8" fill="rgba(224,97,107,0.12)" stroke="var(--bad)" stroke-width="1"/>
+      <text x="530" y="218" text-anchor="middle" dominant-baseline="central" fill="var(--bad)" font-size="14" font-weight="600">Server</text>
+      <text x="530" y="236" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">audio driver process</text>
+
+      <rect x="60" y="200" width="180" height="56" rx="8" fill="rgba(224,168,62,0.12)" stroke="var(--warn)" stroke-width="1"/>
+      <text x="150" y="218" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="14" font-weight="600">rep_q</text>
+      <text x="150" y="236" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">SysV queue, copy #2</text>
+
+      <rect x="270" y="120" width="140" height="56" rx="8" fill="rgba(255,255,255,0.03)" stroke="var(--border)" stroke-width="1"/>
+      <text x="340" y="138" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="14" font-weight="600">No shared memory</text>
+      <text x="340" y="156" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">everything is copied</text>
+
+      <text x="340" y="30" text-anchor="middle" fill="var(--text-dim)" font-size="12">msgsnd(req_q)</text>
+      <line x1="240" y1="68" x2="440" y2="68" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowM)"/>
+      <text x="460" y="148" text-anchor="start" fill="var(--text-dim)" font-size="12">msgrcv(req_q)</text>
+      <line x1="530" y1="96" x2="530" y2="200" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowM)"/>
+      <text x="340" y="285" text-anchor="middle" fill="var(--text-dim)" font-size="12">msgsnd(rep_q)</text>
+      <line x1="440" y1="228" x2="240" y2="228" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowM)"/>
+      <text x="160" y="148" text-anchor="start" fill="var(--text-dim)" font-size="12">msgrcv(rep_q)</text>
+      <line x1="150" y1="200" x2="150" y2="96" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowM)"/>
+    </svg>
+  </div>
+  <p>Compare this to the shared-buffer diagram's rectangular loop: same shape, but the center box
+  says "no shared memory" instead of "ring buffer, 64 slots" — that one substitution is the entire
+  architectural difference between the two files.</p>
+
+  <h2>4. C-level design patterns — the "why"</h2>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p>Two separate queues, not one (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L86-L89" target="_blank" rel="noopener">L86-89</a>) — <code>req_q</code> and <code>rep_q</code> are two distinct SysV objects, each with its own <code>ftok()</code> key. You could multiplex both directions onto one queue using <code>mtype</code> (see <code>05_multiprocess_comm/sysv_message_queue.c</code>), but two queues make the direction of travel structurally unambiguous — no risk of a process reading its own message back.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p><code>ftok("/tmp", 'A')</code> / <code>ftok("/tmp", 'B')</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L86-L87" target="_blank" rel="noopener">L86-87</a>) — SysV IPC objects are identified by an integer <code>key_t</code>, not a name string like POSIX shared memory (<code>/audio_ring_shm</code>-style names in the other file). <code>ftok()</code> deterministically derives that integer from a path plus a one-byte discriminator so unrelated processes can independently compute the same key and find the same queue.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>sizeof(msg) - sizeof(long)</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L59" target="_blank" rel="noopener">L59</a>, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L61" target="_blank" rel="noopener">L61</a>, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L74" target="_blank" rel="noopener">L74</a>, <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L77" target="_blank" rel="noopener">L77</a>) — <code>msgsnd</code>/<code>msgrcv</code> want the payload size excluding the leading <code>mtype</code>, since that's metadata the kernel reads itself. Passing the full <code>sizeof(msg)</code> instead is a classic off-by-<code>sizeof(long)</code> SysV bug.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Design decision</div>
+    <p>No semaphores anywhere in this file. The blocking <code>msgsnd</code>/<code>msgrcv</code> calls are the entire synchronization mechanism — <code>msgrcv</code> blocking the caller in the kernel is exactly what <code>sem_wait</code> did in the shared-buffer version, just bundled together with the data transfer itself instead of being a signal alongside a separately-shared buffer. In message passing, the transport <em>is</em> the synchronization; in shared memory, synchronization has to be bolted on separately.</p>
+  </div>
+
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>volatile float sink</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/01_ipc_audio_microkernel/microkernel_message_passing.c#L70" target="_blank" rel="noopener">L70</a>) — identical anti-dead-code-elimination trick as the shared-buffer consumer: without it, the optimizer could delete the "touch the payload" line since the accumulated value is never read, silently invalidating the benchmark.</p>
+  </div>
+
+  <h2>5. Data flow &amp; call flow</h2>
+  <p>Unlike the shared-buffer file's producer/consumer racing independently against two counters,
+  this is a strict synchronous round trip per chunk, one at a time:</p>
+  <ol>
+    <li>Client builds a chunk, <code>msgsnd(req_q)</code> — <strong>copy #1</strong>, client's stack &rarr; kernel queue storage.</li>
+    <li>Client immediately calls <code>msgrcv(rep_q)</code> and blocks.</li>
+    <li>Server, blocked in <code>msgrcv(req_q)</code>, wakes up — <strong>copy #2</strong>, kernel storage &rarr; server's local <code>msg</code>.</li>
+    <li>Server "processes" it, builds an ack, <code>msgsnd(rep_q)</code> — <strong>copy #3</strong> (small).</li>
+    <li>Client's blocked <code>msgrcv(rep_q)</code> returns — <strong>copy #4</strong> — and only now does the loop repeat.</li>
+  </ol>
+  <p>Four copies and two full kernel round trips per chunk, versus the shared-buffer file's zero
+  copies and two lightweight semaphore pings — exactly the source of the ~12x throughput gap
+  measured on the main topic page. In exchange, client and server here could sit on opposite sides
+  of a security boundary with completely different privileges, and neither can corrupt the other's
+  memory no matter what they send — there's no pointer either side hands the other, only copied
+  bytes through a kernel-arbitrated channel.</p>
+
+  <h2>6. Worked trace — 3 chunks</h2>
+  <p>The real program streams 200,000 chunks. Here it's shrunk to 3 so every copy and every blocking
+  point is visible by hand.</p>
+
+  <div class="stepper">
+    <div class="controls">
+      <button id="prevBtn" onclick="stepTo(currentStep-1)">Prev</button>
+      <div class="steplabel" id="stepLabel">Step 1 of 8</div>
+      <button id="nextBtn" onclick="stepTo(currentStep+1)">Next</button>
+    </div>
+    <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+    <p class="actiontext" id="actionText"></p>
+    <div class="cards">
+      <div class="card" id="clientCard">
+        <div class="clabel">client</div>
+        <div class="cval" id="clientVal"></div>
+      </div>
+      <div class="card" id="serverCard">
+        <div class="clabel">server (audio driver)</div>
+        <div class="cval" id="serverVal"></div>
+      </div>
+    </div>
+    <div class="queues">
+      <div class="queue"><div class="qlabel">req_q</div><div class="qval" id="reqVal">empty</div></div>
+      <div class="queue"><div class="qlabel">rep_q</div><div class="qval" id="repVal">empty</div></div>
+    </div>
+  </div>
+
+  <h2>7. What to say out loud in an interview</h2>
+  <ul class="soundbites">
+    <li>"Every chunk here is copied twice on the way in and generates a second round trip for the ack — that's the real cost of the isolation, not just a benchmarking artifact."</li>
+    <li>"There's no semaphore in this file because the message queue itself is the synchronization primitive — <code>msgrcv</code> blocking <em>is</em> the wait."</li>
+    <li>"This is the synchronous send/receive/reply pattern — QNX's <code>MsgSend()</code> literally doesn't return until the receiving thread calls <code>MsgReply()</code>, which is exactly what the client's blocking <code>msgrcv(rep_q)</code> models here."</li>
+    <li>"Two independent queues instead of multiplexing on <code>mtype</code> was a deliberate choice to make the direction of travel structurally unambiguous."</li>
+  </ul>
+
+  <footer>
+    <p>Part of <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">os-ipc-interview-prep</a>. See the <a href="index.html">main topic overview</a> for the other 5 topics.</p>
+  </footer>
+</main>
+<script>
+const steps = [
+{action:'Initial state. Server is already blocked in msgrcv(req_q) — it has nothing to do yet. Client is about to send the first chunk.', client:'idle, about to send chunk 0', clientState:'idle', server:'blocked: msgrcv(req_q)', serverState:'blocked', req:'empty', rep:'empty'},
+{action:'Client: msgsnd(req_q) — copy #1, chunk 0 leaves the client and enters the kernel queue. Client then calls msgrcv(rep_q) and blocks immediately.', client:'blocked: msgrcv(rep_q)', clientState:'blocked', server:'blocked: msgrcv(req_q)', serverState:'blocked', req:'req seq 0', rep:'empty'},
+{action:'Server: its blocked msgrcv(req_q) returns — copy #2, chunk 0 leaves the queue. Server processes it, then msgsnd(rep_q) sends an ack — copy #3. Server blocks again on msgrcv(req_q).', client:'blocked: msgrcv(rep_q)', clientState:'blocked', server:'blocked: msgrcv(req_q)', serverState:'blocked', req:'empty', rep:'ack seq 0'},
+{action:'Client: its blocked msgrcv(rep_q) returns — copy #4, the ack arrives. Only now does the loop continue: client sends chunk 1 and blocks again.', client:'blocked: msgrcv(rep_q)', clientState:'blocked', server:'blocked: msgrcv(req_q)', serverState:'blocked', req:'req seq 1', rep:'empty'},
+{action:'Server: receives chunk 1, processes it, sends ack 1. Blocks again on msgrcv(req_q).', client:'blocked: msgrcv(rep_q)', clientState:'blocked', server:'blocked: msgrcv(req_q)', serverState:'blocked', req:'empty', rep:'ack seq 1'},
+{action:'Client: receives ack 1. Sends chunk 2 — the last one in this shrunk 3-chunk trace. Blocks again.', client:'blocked: msgrcv(rep_q)', clientState:'blocked', server:'blocked: msgrcv(req_q)', serverState:'blocked', req:'req seq 2', rep:'empty'},
+{action:'Server: receives chunk 2, processes it, sends ack 2. That was chunk 3 of 3 — server’s loop ends, it prints timing stats and returns.', client:'blocked: msgrcv(rep_q)', clientState:'blocked', server:'done — exited after 3 chunks', serverState:'done', req:'empty', rep:'ack seq 2'},
+{action:'Client: receives ack 2. That was chunk 3 of 3 — client exits. Parent waitpid() reaps the child and both queues are removed with msgctl(IPC_RMID).', client:'done — exited after 3 chunks', clientState:'done', server:'done — exited after 3 chunks', serverState:'done', req:'empty', rep:'empty'}
+];
+let currentStep = 0;
+function styleCard(el, state){
+  if (state === 'blocked') { el.style.background = 'rgba(224,168,62,0.15)'; }
+  else if (state === 'done') { el.style.background = 'rgba(82,199,147,0.15)'; }
+  else { el.style.background = 'var(--bg-code)'; }
+}
+function styleText(el, state){
+  if (state === 'blocked') { el.style.color = 'var(--warn)'; }
+  else if (state === 'done') { el.style.color = 'var(--good)'; }
+  else { el.style.color = 'var(--text)'; }
+}
+function render(){
+  const s = steps[currentStep];
+  document.getElementById('stepLabel').textContent = `Step ${currentStep+1} of ${steps.length}`;
+  document.getElementById('progressBar').style.width = Math.round(((currentStep+1)/steps.length)*100) + '%';
+  document.getElementById('actionText').textContent = s.action;
+  document.getElementById('clientVal').textContent = s.client;
+  document.getElementById('serverVal').textContent = s.server;
+  document.getElementById('reqVal').textContent = s.req;
+  document.getElementById('repVal').textContent = s.rep;
+  styleCard(document.getElementById('clientCard'), s.clientState);
+  styleCard(document.getElementById('serverCard'), s.serverState);
+  styleText(document.getElementById('clientVal'), s.clientState);
+  styleText(document.getElementById('serverVal'), s.serverState);
+  document.getElementById('prevBtn').disabled = currentStep === 0;
+  document.getElementById('nextBtn').disabled = currentStep === steps.length - 1;
+}
+function stepTo(n){
+  if (n < 0 || n >= steps.length) return;
+  currentStep = n;
+  render();
+}
+render();
+</script>
+</body>
+</html>

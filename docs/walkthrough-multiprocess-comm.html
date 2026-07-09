@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deep dive: multi-process communication — OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216; --bg-panel: #161a20; --bg-code: #10131a; --border: #262c36;
+    --text: #dbe1e8; --text-dim: #8891a0; --accent: #5aa9ff;
+    --good: #52c793; --warn: #e0a83e; --bad: #e0616b; --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--bg-code); padding: 0.1em 0.4em; border-radius: 4px; font-size: 0.9em; border: 1px solid var(--border); }
+  main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 6rem; }
+  .breadcrumb { font-size: 13px; color: var(--text-dim); margin-bottom: 1.5rem; }
+  header.hero { padding-bottom: 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 26px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+  h2 { font-size: 21px; margin: 2.8rem 0 0.8rem; }
+  h3 { font-size: 16px; margin: 1.8rem 0 0.6rem; }
+  p { font-size: 14.5px; }
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+  .fnref { font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel); border: 1px solid var(--border); padding: 1px 8px; border-radius: 6px; color: var(--accent); white-space: nowrap; }
+  table.fn { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 13.5px; }
+  table.fn th, table.fn td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.fn th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+  table.fn td.good-cell { color: var(--good); }
+  table.fn td.bad-cell { color: var(--bad); }
+  svg text { font-family: var(--sans); }
+  .diagram-wrap { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1.5rem 0; }
+  .output { background: #05070a; border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1.1rem; font-family: var(--mono); font-size: 12.5px; color: var(--good); margin: 1rem 0; white-space: pre-wrap; }
+  ul.soundbites li { margin-bottom: 0.6rem; font-size: 14px; }
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="breadcrumb"><a href="index.html">&larr; back to OS / IPC Interview Prep</a></div>
+
+  <header class="hero">
+    <h1>Deep dive: multi-process communication</h1>
+    <p>Covers all five files in
+      <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/tree/main/05_multiprocess_comm" target="_blank" rel="noopener">05_multiprocess_comm/</a>:
+      anonymous pipes, named pipes (FIFO), POSIX shared memory, SysV message queues, and Unix domain sockets
+      — same message content, five different tradeoffs in boundaries, coupling, and speed.</p>
+  </header>
+
+  <h2>1. Comparison</h2>
+  <table class="fn">
+    <tr><th>Mechanism</th><th>Related processes only?</th><th>Message boundaries?</th><th>Notes</th></tr>
+    <tr><td>Anonymous pipe</td><td>Yes (parent/child)</td><td class="bad-cell">No — raw byte stream</td><td>Simplest IPC; must close the unused end or reader never sees EOF</td></tr>
+    <tr><td>Named pipe (FIFO)</td><td>No — filesystem path</td><td class="bad-cell">No — raw byte stream</td><td><code>open()</code> blocks until a peer opens the other end</td></tr>
+    <tr><td>POSIX shared memory</td><td>No — named segment</td><td class="bad-cell">No — you define the layout</td><td>Fastest; needs external synchronization (semaphore/mutex)</td></tr>
+    <tr><td>SysV message queue</td><td>No — key-based</td><td class="good-cell">Yes, plus type-based filtering</td><td>Kernel-persistent until explicitly removed (<code>ipcrm</code>)</td></tr>
+    <tr><td>Unix domain socket</td><td>No — filesystem path</td><td>Depends on socket type</td><td>Bidirectional, connection-oriented; can pass open file descriptors via <code>SCM_RIGHTS</code></td></tr>
+  </table>
+
+  <h2>2. anon_pipe.c</h2>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/anon_pipe.c#L32-L37" target="_blank" rel="noopener">L32-37</a></td>
+        <td><code>pipe(fd)</code> creates the fd pair <em>before</em> <code>fork()</code> — this is the only way the child inherits it; you can't create a pipe after forking and have both sides share it.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/anon_pipe.c#L39-L50" target="_blank" rel="noopener">L39-50</a></td>
+        <td>Child: closes the read end, writes 5 messages, closes the write end (which is what actually triggers EOF for the reader).</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/anon_pipe.c#L51-L63" target="_blank" rel="noopener">L51-63</a></td>
+        <td>Parent: closes the write end, <code>read()</code>-loops until EOF (0-byte return).</td></tr>
+  </table>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>Close the end you don't use, in <em>both</em> processes
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/anon_pipe.c#L16-L19" target="_blank" rel="noopener">L16-19</a>). Forgetting this is a classic bug: the read end never sees EOF because a lingering open
+    write-fd — even one nobody is using — keeps the pipe technically writable.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>A pipe is a <strong>byte stream, not a message stream</strong>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/anon_pipe.c#L9-L14" target="_blank" rel="noopener">L9-14</a>) — three <code>write()</code> calls might arrive as one <code>read()</code> or ten. You
+    build your own framing (fixed records, length-prefixing, delimiters) if boundaries matter. SysV
+    message queues (below) give you boundaries for free.</p>
+  </div>
+
+  <h2>3. named_pipe_fifo.c</h2>
+  <div class="diagram-wrap">
+    <svg width="100%" viewBox="0 0 680 200" role="img">
+      <title>FIFO open() rendezvous — both sides block until the other side opens</title>
+      <desc>Writer calls open() for writing and blocks; reader calls open() for reading; both opens unblock simultaneously once both sides are present.</desc>
+      <rect x="60" y="30" width="200" height="56" rx="8" fill="rgba(82,199,147,0.12)" stroke="var(--good)" stroke-width="1"/>
+      <text x="160" y="48" text-anchor="middle" dominant-baseline="central" fill="var(--good)" font-size="14" font-weight="600">Writer: open(O_WRONLY)</text>
+      <text x="160" y="66" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">blocks — no reader yet</text>
+
+      <rect x="420" y="30" width="200" height="56" rx="8" fill="rgba(224,97,107,0.12)" stroke="var(--bad)" stroke-width="1"/>
+      <text x="520" y="48" text-anchor="middle" dominant-baseline="central" fill="var(--bad)" font-size="14" font-weight="600">Reader: open(O_RDONLY)</text>
+      <text x="520" y="66" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">blocks — no writer yet</text>
+
+      <rect x="230" y="130" width="220" height="56" rx="8" fill="rgba(255,255,255,0.03)" stroke="var(--border)" stroke-width="1"/>
+      <text x="340" y="148" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="14" font-weight="600">Both opens return</text>
+      <text x="340" y="166" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">once reader appears</text>
+
+      <line x1="160" y1="86" x2="300" y2="128" stroke="var(--text-dim)" stroke-width="1.5"/>
+      <line x1="520" y1="86" x2="380" y2="128" stroke="var(--text-dim)" stroke-width="1.5"/>
+    </svg>
+  </div>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/named_pipe_fifo.c#L34-L45" target="_blank" rel="noopener">L34-45</a></td>
+        <td><code>writer_process()</code> — <code>open(FIFO_PATH, O_WRONLY)</code>, which blocks until a reader opens it.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/named_pipe_fifo.c#L47-L58" target="_blank" rel="noopener">L47-58</a></td>
+        <td><code>reader_process()</code> — mirror image, blocks in <code>open(O_RDONLY)</code> until a writer shows up.</td></tr>
+  </table>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>open()</code> on a FIFO <strong>blocks by default</strong> until a peer opens the other
+    end (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/named_pipe_fifo.c#L8-L12" target="_blank" rel="noopener">L8-12</a>) — a common surprise if you're used to opening plain files, which never block like
+    this. <code>O_NONBLOCK</code> changes this at the cost of trickier state handling. Unlike anonymous
+    pipes, the two sides here don't need a parent/child relationship — any two processes that can see
+    the path can rendezvous.</p>
+  </div>
+
+  <h2>4. shared_memory_mmap.c</h2>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/shared_memory_mmap.c#L45-L54" target="_blank" rel="noopener">L45-54</a></td>
+        <td><code>shm_open</code> + <code>ftruncate</code> + <code>mmap</code>, then a named semaphore doubling as a "data ready" signal — the same primitives as <a href="walkthrough-shared-buffer.html">topic 1's ring buffer</a>, simplified to one shared struct instead of a ring.</td></tr>
+  </table>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>Shared memory gives you <strong>no synchronization for free</strong>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/shared_memory_mmap.c#L10-L15" target="_blank" rel="noopener">L10-15</a>). Two processes writing/reading the same memory with no coordination is a data race, full
+    stop — you must pair it with a semaphore, a shared <code>pthread_mutex_t</code> (with
+    <code>PTHREAD_PROCESS_SHARED</code>), or another signal.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>shm_open()</code> creates an entry that <strong>outlives the process</strong>, like a file,
+    until <code>shm_unlink()</code> is called (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/shared_memory_mmap.c#L17-L22" target="_blank" rel="noopener">L17-22</a>). A crash before unlinking leaks the segment.</p>
+  </div>
+
+  <h2>5. sysv_message_queue.c</h2>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/sysv_message_queue.c#L50-L67" target="_blank" rel="noopener">L50-67</a></td>
+        <td>Child sends 4 messages alternating <code>MSG_TYPE_INFO</code>/<code>MSG_TYPE_ERROR</code> onto one queue.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/sysv_message_queue.c#L72-L80" target="_blank" rel="noopener">L72-80</a></td>
+        <td>Parent drains all <code>ERROR</code>-typed messages first, then all <code>INFO</code>-typed — out of arrival order, purely by <code>mtype</code> filtering.</td></tr>
+  </table>
+  <div class="output">Draining ERROR-type messages first (mtype filtering):
+  [ERROR] disk almost full
+  [ERROR] connection timeout
+Draining remaining INFO-type messages:
+  [INFO]  system started
+  [INFO]  background job finished</div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>mtype</code> filtering is a built-in priority/routing mechanism
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/sysv_message_queue.c#L11-L15" target="_blank" rel="noopener">L11-15</a>) — <code>msgrcv()</code> with a positive type gets only that exact type; a negative value
+    gets the lowest type &le; <code>abs(value)</code>; <code>0</code> gets FIFO order regardless of
+    type. Many candidates don't realize <code>msgrcv()</code> can selectively filter without needing
+    separate queues.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>POSIX message queues (<code>mq_open</code>, <code>mqueue.h</code>) are a different, newer API
+    that <strong>does not exist on macOS/Darwin at all</strong>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/sysv_message_queue.c#L17-L21" target="_blank" rel="noopener">L17-21</a>) — that's why this file and <a href="walkthrough-message-passing.html">the microkernel message-passing demo</a> both use SysV queues instead.</p>
+  </div>
+
+  <h2>6. unix_domain_socket.c</h2>
+  <p>The IPC mechanism real-world client/server systems reach for most often — Docker's daemon, X11,
+  systemd, and most database drivers all use it. Same socket API as TCP/IP, but addressed by a
+  filesystem path instead of an IP:port, and traffic never leaves the kernel.</p>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/unix_domain_socket.c#L39-L69" target="_blank" rel="noopener">L39-69</a></td>
+        <td><code>run_server()</code> — socket/bind/listen/accept, then a <code>recv</code>/<code>send</code> echo loop.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/unix_domain_socket.c#L71-L91" target="_blank" rel="noopener">L71-91</a></td>
+        <td><code>run_client()</code> — connects, sends 3 messages, prints each reply.</td></tr>
+  </table>
+  <div class="output">Client got reply: ack: hello server
+Client got reply: ack: unix sockets are fast
+Client got reply: ack: goodbye</div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>SOCK_STREAM</code> (used here) gives a reliable, ordered byte stream — no message
+    boundaries, same framing caveat as <code>anon_pipe.c</code>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/unix_domain_socket.c#L11-L17" target="_blank" rel="noopener">L11-17</a>). Want message boundaries preserved on a unix socket? Use <code>SOCK_SEQPACKET</code> —
+    "TCP but keeps your <code>write()</code> boundaries." Good answer if asked "how do you get
+    reliable <em>and</em> boundary-preserving IPC on one call."</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>Unlike a pipe, a unix socket can pass <strong>file descriptors</strong> between unrelated
+    processes via <code>sendmsg()</code>/<code>recvmsg()</code> with <code>SCM_RIGHTS</code> ancillary
+    data (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/05_multiprocess_comm/unix_domain_socket.c#L19-L23" target="_blank" rel="noopener">L19-23</a>) — not used in this demo, but a very common systems-interview follow-up: "how would
+    you hand a process an already-open fd?"</p>
+  </div>
+
+  <h2>7. What to say out loud in an interview</h2>
+  <ul class="soundbites">
+    <li>"Pipes, FIFOs, and stream sockets are all byte streams with no record boundaries — SysV queues and SEQPACKET sockets are the two mechanisms that give you boundaries for free."</li>
+    <li>"FIFO and unix-socket paths persist on disk like files — always unlink before bind/create, or you'll hit EEXIST/EADDRINUSE on the next run."</li>
+    <li>"Shared memory and SysV objects are kernel-persistent, not process-scoped — a crash leaks them, which is why `ipcs`/`ipcrm` and unlink-before-create idioms matter in real systems."</li>
+  </ul>
+
+  <footer>
+    <p>Part of <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">os-ipc-interview-prep</a>. See the <a href="index.html">main topic overview</a> for the other 5 topics.</p>
+  </footer>
+</main>
+</body>
+</html>

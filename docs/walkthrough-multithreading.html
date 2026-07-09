@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deep dive: multithreading — OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216; --bg-panel: #161a20; --bg-code: #10131a; --border: #262c36;
+    --text: #dbe1e8; --text-dim: #8891a0; --accent: #5aa9ff;
+    --good: #52c793; --warn: #e0a83e; --bad: #e0616b; --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--bg-code); padding: 0.1em 0.4em; border-radius: 4px; font-size: 0.9em; border: 1px solid var(--border); }
+  pre { background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+  pre code { background: none; border: none; padding: 0; font-size: inherit; }
+  main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 6rem; }
+  .breadcrumb { font-size: 13px; color: var(--text-dim); margin-bottom: 1.5rem; }
+  header.hero { padding-bottom: 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 26px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+  h2 { font-size: 21px; margin: 2.8rem 0 0.8rem; }
+  h3 { font-size: 16px; margin: 1.8rem 0 0.6rem; }
+  p { font-size: 14.5px; }
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+  .fnref { font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel); border: 1px solid var(--border); padding: 1px 8px; border-radius: 6px; color: var(--accent); white-space: nowrap; }
+  table.fn { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 13.5px; }
+  table.fn th, table.fn td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.fn th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+  svg text { font-family: var(--sans); }
+  .diagram-wrap { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1.5rem 0; }
+  .output { background: #05070a; border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1.1rem; font-family: var(--mono); font-size: 12.5px; color: var(--good); margin: 1rem 0; white-space: pre-wrap; }
+  ul.soundbites li { margin-bottom: 0.6rem; font-size: 14px; }
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="breadcrumb"><a href="index.html">&larr; back to OS / IPC Interview Prep</a></div>
+
+  <header class="hero">
+    <h1>Deep dive: multithreading</h1>
+    <p>Covers all three files in
+      <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/tree/main/06_multithreading" target="_blank" rel="noopener">06_multithreading/</a>:
+      pthread fundamentals, a reusable thread pool, and a condition-variable version of the
+      bounded-buffer problem to contrast with the semaphore version.</p>
+  </header>
+
+  <h2>1. basic_threads.c — create, join, detach</h2>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L30-L33" target="_blank" rel="noopener">L30-33</a></td>
+        <td><code>thread_args_t</code> / <code>thread_result_t</code> — separate structs for input and output, both heap-allocated so ownership is unambiguous.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L40-L47" target="_blank" rel="noopener">L40-47</a></td>
+        <td><code>square_worker()</code> — frees its input struct, mallocs and returns a result struct that <code>pthread_join</code>'s caller now owns.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L55-L68" target="_blank" rel="noopener">L55-68</a></td>
+        <td>Part 1 — 5 threads, each with its own heap-allocated argument, joined and their results freed.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L71-L87" target="_blank" rel="noopener">L71-87</a></td>
+        <td>Part 2 — one detached thread; nothing ever calls <code>pthread_join</code> on it.</td></tr>
+  </table>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>Never pass a pointer to a <strong>loop variable</strong> into <code>pthread_create()</code>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L6-L11" target="_blank" rel="noopener">L6-11</a>). With a reused stack variable, every thread races to read the same memory and you get
+    garbage or duplicate values. Heap-allocate a per-thread struct instead
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L56" target="_blank" rel="noopener">L56</a>), or cast a small integer directly through <code>void *</code>.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>A thread that finishes without being joined <em>or</em> detached leaks its thread resources
+    until the process exits — a real "thread leak"
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L13-L18" target="_blank" rel="noopener">L13-18</a>). Use <code>pthread_detach()</code> explicitly for fire-and-forget work
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L77" target="_blank" rel="noopener">L77</a>) — but note a detached thread's <em>return value</em> is unrecoverable (nobody can
+    <code>pthread_join</code> it), so only detach threads whose result you don't need, as the comment
+    at <a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/basic_threads.c#L83-L86" target="_blank" rel="noopener">L83-86</a> spells out.</p>
+  </div>
+
+  <h2>2. thread_pool.c — mutex + condition variable task queue</h2>
+  <p>A fixed set of worker threads pull tasks from a shared bounded queue, avoiding the cost of
+  spawning a thread per task (thread creation allocates a stack and does kernel bookkeeping — not
+  free).</p>
+
+  <div class="diagram-wrap">
+    <svg width="100%" viewBox="0 0 680 230" role="img">
+      <title>Thread pool with a shared bounded task queue</title>
+      <desc>Main thread pushes tasks into a queue guarded by a mutex and two condition variables; four worker threads pop tasks from the same queue.</desc>
+      <rect x="30" y="80" width="140" height="70" rx="8" fill="rgba(82,199,147,0.12)" stroke="var(--good)" stroke-width="1"/>
+      <text x="100" y="105" text-anchor="middle" dominant-baseline="central" fill="var(--good)" font-size="14" font-weight="600">main()</text>
+      <text x="100" y="125" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">pushes 20 tasks</text>
+
+      <rect x="255" y="60" width="170" height="110" rx="8" fill="rgba(255,255,255,0.03)" stroke="var(--border)" stroke-width="1"/>
+      <text x="340" y="85" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="14" font-weight="600">task_queue_t</text>
+      <text x="340" y="107" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">mutex lock</text>
+      <text x="340" y="127" text-anchor="middle" dominant-baseline="central" fill="var(--trick)" font-size="12">cond not_empty</text>
+      <text x="340" y="147" text-anchor="middle" dominant-baseline="central" fill="var(--trick)" font-size="12">cond not_full</text>
+
+      <rect x="500" y="80" width="150" height="70" rx="8" fill="rgba(224,97,107,0.12)" stroke="var(--bad)" stroke-width="1"/>
+      <text x="575" y="105" text-anchor="middle" dominant-baseline="central" fill="var(--bad)" font-size="14" font-weight="600">4 workers</text>
+      <text x="575" y="125" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">pop &amp; process</text>
+
+      <line x1="170" y1="115" x2="253" y2="115" stroke="var(--text-dim)" stroke-width="1.5"/>
+      <line x1="425" y1="115" x2="498" y2="115" stroke="var(--text-dim)" stroke-width="1.5"/>
+    </svg>
+  </div>
+
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/thread_pool.c#L37-L48" target="_blank" rel="noopener">L37-48</a></td>
+        <td><code>task_queue_t</code> — a ring buffer plus one mutex and two condition variables (<code>not_empty</code>, <code>not_full</code>) plus a <code>shutdown</code> flag.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/thread_pool.c#L57-L65" target="_blank" rel="noopener">L57-65</a></td>
+        <td><code>queue_push()</code> — waits on <code>not_full</code> if the queue is at capacity, then signals <code>not_empty</code>.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/thread_pool.c#L68-L81" target="_blank" rel="noopener">L68-81</a></td>
+        <td><code>queue_pop()</code> — waits on <code>not_empty</code> while the queue is empty <em>and</em> not shutting down; returns -1 once both empty and shutdown are true.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/thread_pool.c#L83-L88" target="_blank" rel="noopener">L83-88</a></td>
+        <td><code>queue_shutdown()</code> — sets the flag and <code>pthread_cond_broadcast()</code>s every waiter awake.</td></tr>
+  </table>
+  <pre><code>pthread_mutex_lock(&amp;q-&gt;lock);
+while (q-&gt;count == 0 &amp;&amp; !q-&gt;shutdown)
+    pthread_cond_wait(&amp;q-&gt;not_empty, &amp;q-&gt;lock);   /* always a while loop, never if */
+...
+pthread_mutex_unlock(&amp;q-&gt;lock);</code></pre>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p><code>pthread_cond_wait()</code> must always be called in a <code>while</code> loop re-checking
+    the predicate, never a plain <code>if</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/thread_pool.c#L18-L23" target="_blank" rel="noopener">L18-23</a>). POSIX explicitly allows <strong>spurious
+    wakeups</strong> — a condvar can wake up with no corresponding signal/broadcast — and another
+    thread may have already grabbed the task between your wakeup and re-acquiring the lock.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>Shutdown uses <code>pthread_cond_broadcast()</code> (wakes every waiter), not
+    <code>pthread_cond_signal()</code> (wakes one) (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/thread_pool.c#L25-L27" target="_blank" rel="noopener">L25-27</a>) — every idle worker needs to notice the shutdown
+    flag, not just whichever one happens to be signaled.</p>
+  </div>
+
+  <h2>3. producer_consumer_threads.c — same problem, condition variables instead of semaphores</h2>
+  <p>The identical bounded-buffer problem as
+  <a href="walkthrough-semaphores.html"><code>02_semaphores/producer_consumer_sem.c</code></a>, solved
+  with a mutex + two condvars instead of three semaphores — a very common interview follow-up is
+  "now do it the other way."</p>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/producer_consumer_threads.c#L33-L48" target="_blank" rel="noopener">L33-48</a></td>
+        <td><code>producer()</code> — waits on <code>not_full</code> while <code>count == BUFFER_SIZE</code>, writes, signals <code>not_empty</code>.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/producer_consumer_threads.c#L50-L67" target="_blank" rel="noopener">L50-67</a></td>
+        <td><code>consumer()</code> — mirror image, deliberately slower (<code>usleep</code>) so you can watch the producer block on <code>not_full</code>.</td></tr>
+  </table>
+  <div class="output">consumed 17 (count=2)
+consumed 18 (count=1)
+consumed 19 (count=0)
+Done: 20 items produced and consumed via mutex+condvar bounded buffer.</div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>Semaphores encode "how many" as their own internal counter; condition variables have
+    <strong>no memory of their own</strong> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/06_multithreading/producer_consumer_threads.c#L9-L16" target="_blank" rel="noopener">L9-16</a>) — <code>pthread_cond_wait()</code> just parks a thread until signaled, but you still need
+    explicit shared state (here: <code>count</code>, <code>head</code>, <code>tail</code>) that the
+    mutex protects, and the condvar predicate is checked against <em>that</em> state. This is exactly
+    why every <code>pthread_cond_wait()</code> call must be inside a <code>while (!predicate)</code>
+    loop — the condvar itself carries no information about whether the predicate is now true.</p>
+  </div>
+
+  <h2>4. What to say out loud in an interview</h2>
+  <ul class="soundbites">
+    <li>"Heap-allocate per-thread arguments, never pass the address of a shared loop variable into pthread_create — that's the single most common threading bug in interview code."</li>
+    <li>"Detach is for fire-and-forget work only — you permanently lose the ability to retrieve a detached thread's return value."</li>
+    <li>"Condition variables pair naturally with a mutex you already need for the data structure; semaphores are simpler when you just need a counter. Same bounded-buffer problem, two idiomatic solutions — I can implement either."</li>
+    <li>"Every condvar wait is a while-loop, not an if, because of spurious wakeups — that's not defensive paranoia, it's mandated by POSIX."</li>
+  </ul>
+
+  <footer>
+    <p>Part of <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">os-ipc-interview-prep</a>. See the <a href="index.html">main topic overview</a> for the other 5 topics.</p>
+  </footer>
+</main>
+</body>
+</html>

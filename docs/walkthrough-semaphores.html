@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deep dive: semaphores — OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216; --bg-panel: #161a20; --bg-code: #10131a; --border: #262c36;
+    --text: #dbe1e8; --text-dim: #8891a0; --accent: #5aa9ff;
+    --good: #52c793; --warn: #e0a83e; --bad: #e0616b; --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--bg-code); padding: 0.1em 0.4em; border-radius: 4px; font-size: 0.9em; border: 1px solid var(--border); }
+  pre { background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+  pre code { background: none; border: none; padding: 0; font-size: inherit; }
+  main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 6rem; }
+  .breadcrumb { font-size: 13px; color: var(--text-dim); margin-bottom: 1.5rem; }
+  header.hero { padding-bottom: 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 26px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+  h2 { font-size: 21px; margin: 2.8rem 0 0.8rem; }
+  h3 { font-size: 16px; margin: 1.8rem 0 0.6rem; }
+  p { font-size: 14.5px; }
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+  .callout.warn { border-left-color: var(--warn); background: rgba(224,168,62,0.07); }
+  .callout.warn .label { color: var(--warn); }
+  .fnref { font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel); border: 1px solid var(--border); padding: 1px 8px; border-radius: 6px; color: var(--accent); white-space: nowrap; }
+  table.fn { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 13.5px; }
+  table.fn th, table.fn td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.fn th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+  svg text { font-family: var(--sans); }
+  .diagram-wrap { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1.5rem 0; }
+  .output { background: #05070a; border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1.1rem; font-family: var(--mono); font-size: 12.5px; color: var(--good); margin: 1rem 0; white-space: pre-wrap; }
+  ul.soundbites li { margin-bottom: 0.6rem; font-size: 14px; }
+  .filehdr { display:flex; align-items:center; gap: 10px; margin: 2.5rem 0 0.5rem; }
+  .filehdr h2 { margin: 0; }
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="breadcrumb"><a href="index.html">&larr; back to OS / IPC Interview Prep</a></div>
+
+  <header class="hero">
+    <h1>Deep dive: semaphores</h1>
+    <p>Covers both files in
+      <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/tree/main/02_semaphores" target="_blank" rel="noopener">02_semaphores/</a>:
+      the classic multi-producer/multi-consumer bounded buffer, and the binary-semaphore-as-mutex vs
+      counting-semaphore-as-throttle contrast.</p>
+  </header>
+
+  <h2>1. producer_consumer_sem.c — multiple producers, multiple consumers</h2>
+  <p>This extends the single-producer/single-consumer ring buffer from
+  <a href="walkthrough-shared-buffer.html">topic 1</a> to <strong>3 producer threads and 2 consumer
+  threads</strong> sharing one buffer. That change alone breaks the SPSC assumption that let topic 1
+  skip a mutex — now multiple threads can read/write <code>head</code>/<code>tail</code>
+  concurrently, so a third semaphore joins the two counting ones purely to protect those two integers.</p>
+
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/producer_consumer_sem.c#L31-L34" target="_blank" rel="noopener">L31-34</a></td>
+        <td>Buffer size 8, 3 producers each making 20 items, 2 consumers splitting the total 60 items evenly.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/producer_consumer_sem.c#L44-L60" target="_blank" rel="noopener">L44-60</a></td>
+        <td><code>producer()</code> — <code>sem_wait(empty)</code> &rarr; <code>sem_wait(mutex)</code> &rarr; write &amp; advance <code>head</code> &rarr; <code>sem_post(mutex)</code> &rarr; <code>sem_post(full)</code>.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/producer_consumer_sem.c#L62-L79" target="_blank" rel="noopener">L62-79</a></td>
+        <td><code>consumer()</code> — mirror image, stops after consuming its fixed share of the total.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/producer_consumer_sem.c#L81-L100" target="_blank" rel="noopener">L81-100</a></td>
+        <td><code>main()</code> — creates the 3 named semaphores, spawns all threads, joins them, cleans up.</td></tr>
+  </table>
+
+  <div class="diagram-wrap">
+    <svg width="100%" viewBox="0 0 680 230" role="img">
+      <title>Multiple producers and consumers sharing one bounded buffer via three semaphores</title>
+      <desc>Three producer threads and two consumer threads on either side of a bounded buffer guarded by empty, full, and mutex semaphores.</desc>
+      <rect x="30" y="70" width="150" height="90" rx="8" fill="rgba(82,199,147,0.12)" stroke="var(--good)" stroke-width="1"/>
+      <text x="105" y="100" text-anchor="middle" dominant-baseline="central" fill="var(--good)" font-size="14" font-weight="600">Producers</text>
+      <text x="105" y="120" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">3 threads</text>
+      <text x="105" y="138" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">20 items each</text>
+
+      <rect x="265" y="55" width="150" height="120" rx="8" fill="rgba(255,255,255,0.03)" stroke="var(--border)" stroke-width="1"/>
+      <text x="340" y="78" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="14" font-weight="600">buffer[8]</text>
+      <text x="340" y="100" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="12">empty / full</text>
+      <text x="340" y="118" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="12">counting semaphores</text>
+      <text x="340" y="140" text-anchor="middle" dominant-baseline="central" fill="var(--trick)" font-size="12">mutex</text>
+      <text x="340" y="158" text-anchor="middle" dominant-baseline="central" fill="var(--trick)" font-size="12">guards head / tail</text>
+
+      <rect x="500" y="70" width="150" height="90" rx="8" fill="rgba(224,97,107,0.12)" stroke="var(--bad)" stroke-width="1"/>
+      <text x="575" y="100" text-anchor="middle" dominant-baseline="central" fill="var(--bad)" font-size="14" font-weight="600">Consumers</text>
+      <text x="575" y="120" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">2 threads</text>
+      <text x="575" y="138" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">30 items each</text>
+
+      <line x1="180" y1="115" x2="263" y2="115" stroke="var(--text-dim)" stroke-width="1.5"/>
+      <line x1="417" y1="115" x2="498" y2="115" stroke="var(--text-dim)" stroke-width="1.5"/>
+    </svg>
+  </div>
+
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>This is the textbook "two counting semaphores + one mutex" pattern. Forgetting the mutex is a
+    classic interview bug — with 1 producer/1 consumer you can drop it (topic 1's SPSC ring buffer),
+    but the moment you have &gt;1 producer or &gt;1 consumer, updating <code>head</code>/<code>tail</code>
+    is a read-modify-write that's no longer atomic across threads, and you need the mutex to protect it.</p>
+  </div>
+  <div class="callout warn">
+    <div class="label">Trick — lock ordering matters</div>
+    <p>Always acquire the counting semaphore (<code>empty</code>/<code>full</code>) <em>before</em> the
+    mutex (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/producer_consumer_sem.c#L49-L50" target="_blank" rel="noopener">L49-50</a>), and release the mutex <em>before</em> posting the other counting semaphore
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/producer_consumer_sem.c#L56-L57" target="_blank" rel="noopener">L56-57</a>). Acquiring the mutex first can deadlock: if the buffer is full and every
+    producer thread is holding the mutex while blocked on <code>empty</code>, nobody can ever release it.</p>
+  </div>
+
+  <h2>2. binary_semaphore_mutex.c — two more semaphore roles</h2>
+  <p>Two independent demos in one file: Part A shows a semaphore acting as a lock; Part B shows a
+  semaphore acting as a concurrency throttle. These are the two semaphore use-cases interviewers ask
+  about beyond the bounded buffer.</p>
+
+  <h3>Part A — race condition, then fixed with a binary semaphore</h3>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/binary_semaphore_mutex.c#L29-L32" target="_blank" rel="noopener">L29-32</a></td>
+        <td><code>volatile long shared_counter</code> — see trick below.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/binary_semaphore_mutex.c#L35-L41" target="_blank" rel="noopener">L35-41</a></td>
+        <td><code>unsafe_increment()</code> — 8 threads incrementing the same counter with zero protection.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/binary_semaphore_mutex.c#L43-L51" target="_blank" rel="noopener">L43-51</a></td>
+        <td><code>safe_increment()</code> — same loop, wrapped in <code>sem_wait</code>/<code>sem_post</code> on a semaphore initialized to 1 (a binary semaphore acting exactly like a mutex).</td></tr>
+  </table>
+  <div class="output">no protection                expected=800000    actual=229243    *** RACE CONDITION ***
+binary semaphore (mutex)     expected=800000    actual=800000    OK</div>
+  <div class="callout warn">
+    <div class="label">Trick</div>
+    <p>The unsafe version only reliably shows the race if <code>shared_counter</code> is
+    <code>volatile</code> (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/binary_semaphore_mutex.c#L32" target="_blank" rel="noopener">L32</a>) — otherwise <code>-O2</code> hoists it into a register for the whole loop and the
+    race window nearly vanishes, making the bug look like it "doesn't happen." A compiler optimization
+    hiding a race is itself a common interview gotcha.</p>
+  </div>
+
+  <h3>Part B — counting semaphore as a concurrency throttle</h3>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/binary_semaphore_mutex.c#L64-L76" target="_blank" rel="noopener">L64-76</a></td>
+        <td>10 worker threads, but <code>conn_sem</code> starts at 3 — only 3 "connections" can be held at once, everyone else blocks in <code>sem_wait</code> until a slot frees up.</td></tr>
+  </table>
+  <div class="output">worker  0: acquired connection slot
+worker  1: acquired connection slot
+worker  2: acquired connection slot
+worker  0: releasing connection slot
+worker  2: releasing connection slot
+worker  1: releasing connection slot
+worker  4: acquired connection slot
+worker  3: acquired connection slot
+worker  5: acquired connection slot ...</div>
+  <p>Notice the pattern: workers acquire in bursts of exactly 3 — proof the semaphore is genuinely
+  capping concurrency, not just serializing everything like a mutex would.</p>
+
+  <h2>3. Semaphore vs mutex — the ownership question</h2>
+  <table class="fn">
+    <tr><th></th><th>Semaphore</th><th>Mutex</th></tr>
+    <tr><td>Ownership</td><td>None — any thread can <code>post()</code>, even one that never <code>wait()</code>'d</td><td>Strict — only the locking thread may unlock (undefined behavior otherwise)</td></tr>
+    <tr><td>Value</td><td>Counter (0..N) — can represent "how many resources"</td><td>Binary, implicit</td></tr>
+    <tr><td>Typical use</td><td>Signaling between threads/processes, throttling concurrency</td><td>Protecting a critical section</td></tr>
+  </table>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>A semaphore has no concept of "owner" — any thread can <code>post()</code> a semaphore even if
+    it never called <code>wait()</code> on it (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/02_semaphores/binary_semaphore_mutex.c#L13-L18" target="_blank" rel="noopener">L13-18</a>). A <code>pthread_mutex_t</code>, by contrast, must be unlocked by the same thread
+    that locked it. That distinction — see <a href="walkthrough-mutual-exclusion.html">the mutual exclusion deep dive</a> for the mutex side — is one of the most common OS-interview trick questions.</p>
+  </div>
+
+  <h2>4. What to say out loud in an interview</h2>
+  <ul class="soundbites">
+    <li>"Two counting semaphores plus a mutex is the standard bounded-buffer recipe the moment you have more than one producer or consumer — the mutex isn't optional past that point."</li>
+    <li>"Order matters: counting semaphore first, mutex second, on the way in; mutex released before the counting semaphore is posted, on the way out — reversing that risks deadlock."</li>
+    <li>"A semaphore is a counter with no notion of ownership; a mutex is a lock with strict ownership. Binary semaphore and mutex look interchangeable in the happy path, but only one of them will catch you unlocking from the wrong thread."</li>
+  </ul>
+
+  <footer>
+    <p>Part of <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">os-ipc-interview-prep</a>. See the <a href="index.html">main topic overview</a> for the other 5 topics.</p>
+  </footer>
+</main>
+</body>
+</html>

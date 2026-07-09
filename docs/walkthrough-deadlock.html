@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deep dive: deadlock — OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216; --bg-panel: #161a20; --bg-code: #10131a; --border: #262c36;
+    --text: #dbe1e8; --text-dim: #8891a0; --accent: #5aa9ff;
+    --good: #52c793; --warn: #e0a83e; --bad: #e0616b; --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--bg-code); padding: 0.1em 0.4em; border-radius: 4px; font-size: 0.9em; border: 1px solid var(--border); }
+  main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 6rem; }
+  .breadcrumb { font-size: 13px; color: var(--text-dim); margin-bottom: 1.5rem; }
+  header.hero { padding-bottom: 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 26px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+  h2 { font-size: 21px; margin: 2.8rem 0 0.8rem; }
+  h3 { font-size: 16px; margin: 1.8rem 0 0.6rem; }
+  p { font-size: 14.5px; }
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+  .callout.warn { border-left-color: var(--warn); background: rgba(224,168,62,0.07); }
+  .callout.warn .label { color: var(--warn); }
+  .fnref { font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel); border: 1px solid var(--border); padding: 1px 8px; border-radius: 6px; color: var(--accent); white-space: nowrap; }
+  table.fn { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 13.5px; }
+  table.fn th, table.fn td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.fn th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+  svg text { font-family: var(--sans); }
+  .diagram-wrap { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1.5rem 0; }
+  .output { background: #05070a; border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1.1rem; font-family: var(--mono); font-size: 12.5px; color: var(--good); margin: 1rem 0; white-space: pre-wrap; }
+  ul.soundbites li { margin-bottom: 0.6rem; font-size: 14px; }
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="breadcrumb"><a href="index.html">&larr; back to OS / IPC Interview Prep</a></div>
+
+  <header class="hero">
+    <h1>Deep dive: deadlock</h1>
+    <p>Covers all three files in
+      <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/tree/main/04_deadlock" target="_blank" rel="noopener">04_deadlock/</a>:
+      detection (timeout), prevention (lock ordering, trylock+backoff), and avoidance (Banker's algorithm)
+      — three genuinely different strategies interviewers expect you to be able to tell apart.</p>
+  </header>
+
+  <h2>1. The four Coffman conditions</h2>
+  <p>A deadlock requires all four simultaneously: <strong>mutual exclusion</strong> (resources aren't
+  shareable), <strong>hold and wait</strong> (a thread holds one resource while waiting for another),
+  <strong>no preemption</strong> (resources can't be forcibly taken back), and <strong>circular
+  wait</strong> (a cycle of threads each waiting on the next). Break any one and deadlock becomes
+  structurally impossible.</p>
+
+  <h2>2. deadlock_demo.c — detection via timeout</h2>
+  <p>Thread A locks <code>mutex1</code> then tries <code>mutex2</code>; Thread B locks
+  <code>mutex2</code> then tries <code>mutex1</code>. Unlucky interleaving = each holds one lock
+  and waits forever for the other.</p>
+
+  <div class="diagram-wrap">
+    <svg width="100%" viewBox="0 0 680 300" role="img">
+      <title>Resource allocation graph showing circular wait between two threads and two mutexes</title>
+      <desc>Thread A holds mutex1 and requests mutex2; Thread B holds mutex2 and requests mutex1 — a cycle, which is the structural signature of deadlock.</desc>
+      <defs>
+        <marker id="arrowD" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+      <rect x="60" y="40" width="180" height="56" rx="8" fill="rgba(82,199,147,0.12)" stroke="var(--good)" stroke-width="1"/>
+      <text x="150" y="58" text-anchor="middle" dominant-baseline="central" fill="var(--good)" font-size="14" font-weight="600">Thread A</text>
+      <text x="150" y="76" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">holds mutex1</text>
+
+      <rect x="440" y="40" width="180" height="56" rx="8" fill="rgba(224,168,62,0.12)" stroke="var(--warn)" stroke-width="1"/>
+      <text x="530" y="58" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="14" font-weight="600">mutex2</text>
+      <text x="530" y="76" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">held by Thread B</text>
+
+      <rect x="440" y="200" width="180" height="56" rx="8" fill="rgba(224,97,107,0.12)" stroke="var(--bad)" stroke-width="1"/>
+      <text x="530" y="218" text-anchor="middle" dominant-baseline="central" fill="var(--bad)" font-size="14" font-weight="600">Thread B</text>
+      <text x="530" y="236" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">holds mutex2</text>
+
+      <rect x="60" y="200" width="180" height="56" rx="8" fill="rgba(224,168,62,0.12)" stroke="var(--warn)" stroke-width="1"/>
+      <text x="150" y="218" text-anchor="middle" dominant-baseline="central" fill="var(--warn)" font-size="14" font-weight="600">mutex1</text>
+      <text x="150" y="236" text-anchor="middle" dominant-baseline="central" fill="var(--text-dim)" font-size="12">held by Thread A</text>
+
+      <text x="340" y="30" text-anchor="middle" fill="var(--text-dim)" font-size="12">requests</text>
+      <line x1="240" y1="68" x2="440" y2="68" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowD)"/>
+      <text x="460" y="148" text-anchor="start" fill="var(--text-dim)" font-size="12">assigned to</text>
+      <line x1="530" y1="96" x2="530" y2="200" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowD)"/>
+      <text x="340" y="285" text-anchor="middle" fill="var(--text-dim)" font-size="12">requests</text>
+      <line x1="440" y1="228" x2="240" y2="228" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowD)"/>
+      <text x="160" y="148" text-anchor="start" fill="var(--text-dim)" font-size="12">assigned to</text>
+      <line x1="150" y1="200" x2="150" y2="96" stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrowD)"/>
+    </svg>
+  </div>
+  <p>This is a <strong>resource allocation graph</strong> — the standard tool for reasoning about
+  deadlock. With single-instance resources (like these mutexes), a cycle in this graph is both
+  necessary and sufficient for deadlock: find the cycle, you've found the deadlock.</p>
+
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_demo.c#L39-L48" target="_blank" rel="noopener">L39-48</a></td>
+        <td><code>timed_trylock()</code> — portable stand-in for <code>pthread_mutex_timedlock()</code>: poll <code>trylock()</code> in a sleep loop until it succeeds or the deadline passes.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_demo.c#L50-L86" target="_blank" rel="noopener">L50-86</a></td>
+        <td><code>thread_a()</code> / <code>thread_b()</code> — opposite lock ordering, each using the 2-second timed lock to detect (not just hang on) the deadlock.</td></tr>
+  </table>
+  <div class="output">Thread A: locking mutex1...
+Thread B: locking mutex2...
+Thread A: trying to lock mutex2 (with 2s timeout)...
+Thread B: trying to lock mutex1 (with 2s timeout)...
+Thread B: *** TIMED OUT waiting for mutex1 -- deadlock detected! ***</div>
+
+  <div class="callout warn">
+    <div class="label">Trick</div>
+    <p><code>pthread_mutex_timedlock()</code> is a <strong>Linux/glibc extension</strong> and does not
+    exist on macOS/BSD (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_demo.c#L20-L25" target="_blank" rel="noopener">L20-25</a>). Portable code polls with <code>pthread_mutex_trylock()</code> in a sleep loop
+    instead — a real portability gotcha, not just a toy substitution.</p>
+  </div>
+
+  <h2>3. deadlock_prevention_ordering.c — three structural fixes</h2>
+  <table class="fn">
+    <tr><th>Technique</th><th>Where</th><th>Attacks which Coffman condition</th></tr>
+    <tr><td>Global lock ordering</td><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_prevention_ordering.c#L31-L53" target="_blank" rel="noopener">L31-53</a></td><td>Circular wait — both threads always take <code>mutex1</code> before <code>mutex2</code>, no matter which order they "logically" want.</td></tr>
+    <tr><td>Order-by-ID bank transfer</td><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_prevention_ordering.c#L62-L77" target="_blank" rel="noopener">L62-77</a></td><td>Circular wait, generalized — <code>lock_ordered_transfer()</code> locks the lower account ID first regardless of transfer direction, so A&rarr;B and B&rarr;A transfers can never deadlock each other.</td></tr>
+    <tr><td>Trylock with backoff</td><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_prevention_ordering.c#L89-L108" target="_blank" rel="noopener">L89-108</a></td><td>Hold and wait — if the second lock isn't immediately available, release everything held and retry after a delay instead of blocking while holding the first.</td></tr>
+  </table>
+  <div class="output">Final balances: account0=10000 account1=10000 (sum should stay 20000)</div>
+  <div class="callout">
+    <div class="label">Pattern</div>
+    <p>The general technique behind <code>lock_ordered_transfer()</code>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_prevention_ordering.c#L62-L67" target="_blank" rel="noopener">L62-67</a>): assign every lock a global total order (memory address, or an explicit ID), and always
+    acquire in ascending order. This is exactly how you'd prevent deadlock locking two arbitrary bank
+    accounts for a transfer — a very common systems-design interview question in its own right.</p>
+  </div>
+
+  <h2>4. deadlock_avoidance_bankers.c — Banker's algorithm</h2>
+  <p>Prevention (above) changes <em>how</em> you acquire locks structurally. Avoidance is different:
+  the system knows each process's <em>maximum</em> possible resource demand in advance, and before
+  granting any request it simulates "what if I grant this?" — only granting it if the resulting
+  state is still <strong>safe</strong> (some order exists in which every process could finish even
+  in the worst case).</p>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_avoidance_bankers.c#L36-L43" target="_blank" rel="noopener">L36-43</a></td>
+        <td>The textbook 5-process, 3-resource-type example: <code>available</code>, <code>maximum</code>, <code>allocation</code>, and derived <code>need</code>.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_avoidance_bankers.c#L52-L76" target="_blank" rel="noopener">L52-76</a></td>
+        <td><code>is_safe_state()</code> — the safety algorithm: repeatedly find a process whose <code>need</code> fits within currently available resources, "finish" it, add its allocation back to the pool, repeat. If no process can ever finish, the state is unsafe.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/04_deadlock/deadlock_avoidance_bankers.c#L79-L113" target="_blank" rel="noopener">L79-113</a></td>
+        <td><code>request_resources()</code> — tentatively grants a request, runs <code>is_safe_state()</code>, and rolls back if the result would be unsafe.</td></tr>
+  </table>
+  <div class="output">Initial state safety check:
+  SAFE. Example safe sequence: P1 -> P3 -> P4 -> P0 -> P2
+
+P1 requests (1,0,2) -- classic textbook example, should be GRANTED:
+Process 1: request GRANTED. Safe sequence: P1 -> P3 -> P4 -> P0 -> P2
+
+P0 requests (0,2,0) -- would leave an unsafe state, should be DENIED:
+Process 0: request DENIED -- granting it would lead to an UNSAFE state (deadlock risk).</div>
+
+  <table class="fn">
+    <tr><th>Strategy</th><th>How it works</th><th>Cost / tradeoff</th></tr>
+    <tr><td>Detection</td><td>Let deadlock happen, notice it (timeout or wait-for graph), recover</td><td>Cheapest to implement; wasteful when it triggers (kill/rollback)</td></tr>
+    <tr><td>Prevention</td><td>Attack a Coffman condition structurally (e.g. lock ordering)</td><td>Cheap at runtime; constrains how code can be written</td></tr>
+    <tr><td>Avoidance</td><td>Banker's algorithm: only grant requests that keep the system in a safe state</td><td>Requires knowing max resource needs upfront — rarely practical outside textbooks/embedded RTOS</td></tr>
+  </table>
+
+  <h2>5. What to say out loud in an interview</h2>
+  <ul class="soundbites">
+    <li>"Deadlock detection, prevention, and avoidance are three different tradeoffs, not three names for the same idea — detection lets it happen and recovers, prevention makes it structurally impossible, avoidance checks dynamically before every grant."</li>
+    <li>"With single-instance resources, deadlock is exactly a cycle in the resource allocation graph — that's both the intuition and the detection algorithm."</li>
+    <li>"Banker's algorithm requires declaring maximum resource needs upfront, which is why real general-purpose OSes mostly do prevention or detection+recovery instead — it's the standard textbook algorithm, not the standard production one."</li>
+  </ul>
+
+  <footer>
+    <p>Part of <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">os-ipc-interview-prep</a>. See the <a href="index.html">main topic overview</a> for the other 5 topics.</p>
+  </footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deep dive: mutual exclusion — OS / IPC Interview Prep</title>
+<style>
+  :root {
+    --bg: #0f1216; --bg-panel: #161a20; --bg-code: #10131a; --border: #262c36;
+    --text: #dbe1e8; --text-dim: #8891a0; --accent: #5aa9ff;
+    --good: #52c793; --warn: #e0a83e; --bad: #e0616b; --trick: #c88ee8;
+    --mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --sans: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--bg-code); padding: 0.1em 0.4em; border-radius: 4px; font-size: 0.9em; border: 1px solid var(--border); }
+  pre { background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+  pre code { background: none; border: none; padding: 0; font-size: inherit; }
+  main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 6rem; }
+  .breadcrumb { font-size: 13px; color: var(--text-dim); margin-bottom: 1.5rem; }
+  header.hero { padding-bottom: 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2.5rem; }
+  header.hero h1 { font-size: 26px; margin: 0 0 0.5rem; font-weight: 600; }
+  header.hero p { color: var(--text-dim); font-size: 15px; max-width: 720px; margin: 0.3rem 0; }
+  h2 { font-size: 21px; margin: 2.8rem 0 0.8rem; }
+  h3 { font-size: 16px; margin: 1.8rem 0 0.6rem; }
+  p { font-size: 14.5px; }
+  .callout { border-left: 3px solid var(--trick); background: rgba(200,142,232,0.07); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .callout .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--trick); font-weight: 600; margin-bottom: 0.3rem; }
+  .callout p { margin: 0.3rem 0; font-size: 14px; }
+  .callout.warn { border-left-color: var(--warn); background: rgba(224,168,62,0.07); }
+  .callout.warn .label { color: var(--warn); }
+  .fnref { font-family: var(--mono); font-size: 12.5px; background: var(--bg-panel); border: 1px solid var(--border); padding: 1px 8px; border-radius: 6px; color: var(--accent); white-space: nowrap; }
+  table.fn { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 13.5px; }
+  table.fn th, table.fn td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.fn th { background: var(--bg-panel); color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+  .output { background: #05070a; border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1.1rem; font-family: var(--mono); font-size: 12.5px; color: var(--good); margin: 1rem 0; white-space: pre-wrap; }
+  ul.soundbites li { margin-bottom: 0.6rem; font-size: 14px; }
+  footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--text-dim); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="breadcrumb"><a href="index.html">&larr; back to OS / IPC Interview Prep</a></div>
+
+  <header class="hero">
+    <h1>Deep dive: mutual exclusion</h1>
+    <p>Covers all three files in
+      <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep/tree/main/03_mutual_exclusion" target="_blank" rel="noopener">03_mutual_exclusion/</a>:
+      software-only locking (Peterson's), the three <code>pthread_mutex_t</code> flavors, and a
+      hand-rolled spinlock benchmarked against a blocking mutex.</p>
+  </header>
+
+  <h2>1. petersons_algorithm.c — software-only mutual exclusion</h2>
+  <p>Two threads, two flags, one <code>turn</code> variable — no hardware atomic instruction, no OS
+  lock. Historically important and a favorite whiteboard-derivation question, but not something
+  you'd actually ship.</p>
+  <pre><code>flag[self] = 1;
+turn = other;
+atomic_thread_fence(memory_order_seq_cst);
+while (flag[other] && turn == other) { /* spin */ }
+/* ... critical section ... */</code></pre>
+
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/petersons_algorithm.c#L40-L42" target="_blank" rel="noopener">L40-42</a></td>
+        <td><code>flag[2]</code>, <code>turn</code>, and the protected <code>shared_counter</code> — all <code>volatile</code>.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/petersons_algorithm.c#L44-L52" target="_blank" rel="noopener">L44-52</a></td>
+        <td><code>enter_critical()</code> — announce intent, yield priority via <code>turn</code>, then spin until it's safe.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/petersons_algorithm.c#L54-L57" target="_blank" rel="noopener">L54-57</a></td>
+        <td><code>leave_critical()</code> — clear the flag, with a fence first.</td></tr>
+  </table>
+
+  <div class="callout">
+    <div class="label">Trick — the big one</div>
+    <p>Peterson's algorithm is only correct under <strong>sequential consistency</strong>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/petersons_algorithm.c#L16-L23" target="_blank" rel="noopener">L16-23</a>). Real CPUs reorder independent stores/loads — without a memory fence, the write to
+    <code>flag[self]</code> can be observed by the other core <em>after</em> the read of
+    <code>flag[other]</code>, breaking mutual exclusion. <code>volatile</code> alone only stops the
+    <em>compiler</em> from reordering, not the CPU — <code>atomic_thread_fence(memory_order_seq_cst)</code>
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/petersons_algorithm.c#L48" target="_blank" rel="noopener">L48</a>) is what actually makes this safe on modern multicore hardware.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>Peterson's algorithm does not generalize cleanly beyond 2 threads
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/petersons_algorithm.c#L25-L30" target="_blank" rel="noopener">L25-30</a>) — an N-thread "tournament" version exists but is rarely used in practice. Real code
+    reaches for a hardware-backed primitive (mutex, atomic CAS, spinlock) instead.</p>
+  </div>
+  <div class="output">Peterson's algorithm result: expected=400000 actual=400000 OK</div>
+
+  <h2>2. pthread_mutex_demo.c — the real-world primitive, three flavors</h2>
+  <table class="fn">
+    <tr><th>Type</th><th>Behavior</th></tr>
+    <tr><td><code>PTHREAD_MUTEX_NORMAL</code> (default)</td><td>Locking twice from the same thread deadlocks (hangs forever)</td></tr>
+    <tr><td><code>PTHREAD_MUTEX_ERRORCHECK</code></td><td>Detects self-deadlock, returns <code>EDEADLK</code> instead of hanging</td></tr>
+    <tr><td><code>PTHREAD_MUTEX_RECURSIVE</code></td><td>Same thread may lock repeatedly; must unlock the same number of times</td></tr>
+  </table>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/pthread_mutex_demo.c#L30-L38" target="_blank" rel="noopener">L30-38</a></td>
+        <td><code>increment_worker()</code> — default mutex protecting a counter across 8 threads (correct, no race).</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/pthread_mutex_demo.c#L40-L59" target="_blank" rel="noopener">L40-59</a></td>
+        <td><code>demo_recursive_mutex()</code> — locks 3 times from the same thread without deadlocking.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/pthread_mutex_demo.c#L61-L79" target="_blank" rel="noopener">L61-79</a></td>
+        <td><code>demo_errorcheck_mutex()</code> — locks twice from the same thread, catches <code>EDEADLK</code> instead of hanging.</td></tr>
+  </table>
+  <div class="output">Error-checking mutex: locking twice from the same thread (self-deadlock)...
+  caught EDEADLK instead of hanging: Resource deadlock avoided</div>
+  <div class="callout">
+    <div class="label">Trick</div>
+    <p>A mutex has <strong>ownership</strong> — only the thread that locked it may unlock it
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/pthread_mutex_demo.c#L13-L17" target="_blank" rel="noopener">L13-17</a>). That's the concrete difference from a semaphore
+    (see <a href="walkthrough-semaphores.html">the semaphores deep dive</a>), which has none — one of
+    the most reliable "do you actually understand both primitives" interview questions.</p>
+  </div>
+
+  <h2>3. spinlock_atomic.c — busy-wait vs blocking, benchmarked</h2>
+  <p>A spinlock burns CPU in a loop instead of asking the scheduler to block the thread. Built here
+  from C11 <code>atomic_flag</code> test-and-set, which is what <code>pthread_spinlock_t</code> or a
+  hand-rolled lock-free structure would use under the hood.</p>
+  <table class="fn">
+    <tr><th>Where</th><th>What it is</th></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/spinlock_atomic.c#L33-L39" target="_blank" rel="noopener">L33-39</a></td>
+        <td><code>spinlock_t</code> + <code>spinlock_lock</code>/<code>unlock</code> — <code>atomic_flag_test_and_set_explicit</code> looped until it returns false.</td></tr>
+    <tr><td><a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/spinlock_atomic.c#L50-L68" target="_blank" rel="noopener">L50-68</a></td>
+        <td><code>spin_worker()</code> vs <code>mutex_worker()</code> — identical increment loop, timed separately.</td></tr>
+  </table>
+  <div class="output">spinlock : expected=2000000   actual=2000000    123.68 ms  OK
+mutex    : expected=2000000   actual=2000000    44.13 ms  OK</div>
+  <div class="callout warn">
+    <div class="label">Result — the mutex won here</div>
+    <p>Under high contention (4 threads, tight loop, multicore machine) the blocking mutex was
+    <strong>~2.8x faster</strong> than the spinlock in this run — threads spinning on the lock burn
+    CPU cycles the scheduler could otherwise give to the thread that actually holds it.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick — when to actually use a spinlock</div>
+    <p>Only when the critical section is very short and expected to be held only briefly
+    (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/spinlock_atomic.c#L9-L16" target="_blank" rel="noopener">L9-16</a>) — kernel code, lock-free data structures, multicore where a syscall-based context switch
+    costs more than spinning a few cycles. On a <strong>single core</strong> a spinlock is almost
+    always wrong: the lock holder can't even run while the spinner hogs the CPU.</p>
+  </div>
+  <div class="callout">
+    <div class="label">Trick — priority inversion</div>
+    <p>If a low-priority thread holds a spinlock and gets preempted, higher-priority threads spinning
+    on it burn CPU without making progress (<a class="fnref" href="https://github.com/adarsh07ronal/os-ipc-interview-prep/blob/main/03_mutual_exclusion/spinlock_atomic.c#L18-L22" target="_blank" rel="noopener">L18-22</a>) — a classic real-time-systems gotcha and part of
+    why RTOS/microkernel code is careful about spinlock hold times.</p>
+  </div>
+
+  <h2>4. What to say out loud in an interview</h2>
+  <ul class="soundbites">
+    <li>"Peterson's algorithm is correct in the textbook model but not on real hardware without explicit memory fences — that's the exact gap between the algorithm and the machine it runs on."</li>
+    <li>"A mutex is a lock with ownership; a semaphore is a counter with none. <code>PTHREAD_MUTEX_ERRORCHECK</code> exists specifically to catch the ownership violation of double-locking."</li>
+    <li>"Spinlocks trade a blocking syscall for busy CPU — that trade only pays off under low contention with tiny critical sections; my own benchmark here shows the mutex winning once contention gets high enough."</li>
+  </ul>
+
+  <footer>
+    <p>Part of <a href="https://github.com/adarsh07ronal/os-ipc-interview-prep">os-ipc-interview-prep</a>. See the <a href="index.html">main topic overview</a> for the other 5 topics.</p>
+  </footer>
+</main>
+</body>
+</html>
